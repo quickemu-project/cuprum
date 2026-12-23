@@ -291,6 +291,13 @@ class CuprumDisplayPipe : public IOAccelLegacyDisplayPipe {
   public:
     IOGraphicsAccelerator2 *owner = nullptr;
     IOService *display = nullptr;
+    bool init(IOGraphicsAccelerator2 *accelerator, IOAccelDisplayMachine *machine,
+              IOFramebuffer *framebuffer, unsigned index) override {
+        // The family can create this pipe before our publication callback runs.
+        owner = accelerator;
+        display = framebuffer;
+        return IOAccelLegacyDisplayPipe::init(accelerator, machine, framebuffer, index);
+    }
     IOAccelMemory *initFramebufferResource(unsigned, IOAccelResource2 *resource) override {
         IOBufferMemoryDescriptor *vram = nullptr;
         if (!owner || !display || !resource ||
@@ -417,14 +424,7 @@ class CuprumGPUAccel : public IOGraphicsAccelerator2 {
             machine->owner = this;
         return machine;
     }
-    OSObject *newDisplayPipe() override {
-        auto *pipe = OSTypeAlloc(CuprumDisplayPipe);
-        if (pipe) {
-            pipe->owner = this;
-            pipe->display = display;
-        }
-        return pipe;
-    }
+    OSObject *newDisplayPipe() override { return OSTypeAlloc(CuprumDisplayPipe); }
     OSObject *newGLContext() override { return OSTypeAlloc(CuprumGLContext); }
     OSObject *newCLContext() override { return OSTypeAlloc(CuprumCLContext); }
     OSObject *newSurface() override { return OSTypeAlloc(CuprumSurface); }
@@ -562,8 +562,10 @@ void CuprumGPUAccel::registerDisplay(OSObject *owner, IOTimerEventSource *) {
         fb->setProperty("IOAccelIndex", 0ULL, 32);
         if (!accel->machine->getFramebufferCount())
             accel->machine->found_framebuffer(fb);
-        if (accel->machine->getFramebufferCount()) {
-            accel->enableAccelerator();
+        if (accel->machine->getFramebufferCount() == 1) {
+            // Initialise scanout resources before advertising Metal to WindowServer.
+            accel->machine->display_mode_will_change(0);
+            accel->machine->display_mode_did_change(0);
             accel->control = startDeviceControl(accel->getProvider(), fb);
             caps->setObject("DisplayPipeSupported", kOSBooleanTrue);
             caps->setObject("TransactionsSupported", kOSBooleanTrue);

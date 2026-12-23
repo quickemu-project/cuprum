@@ -118,6 +118,54 @@ static NSDictionary *readConstants(MTLFunctionConstantValues *values, NSString *
     return result;
 }
 
+@interface CUReflectedType : NSObject
+@property NSString *name;
+@property NSUInteger offset, argumentIndex, arrayLength, stride, argumentIndexStride, alignment,
+    dataSize;
+@property MTLDataType dataType, textureDataType;
+@property MTLBindingAccess access;
+@property MTLTextureType textureType;
+@property BOOL elementIsArgumentBuffer, isDepthTexture;
+@property NSArray<CUReflectedType *> *members;
+@property CUReflectedType *element;
+@end
+
+@implementation CUReflectedType
+- (id)memberByName:(NSString *)name {
+    for (CUReflectedType *member in _members)
+        if ([member.name isEqual:name])
+            return member;
+    return nil;
+}
+- (id)structType {
+    return _dataType == MTLDataTypeStruct ? self : nil;
+}
+- (id)pointerType {
+    return _dataType == MTLDataTypePointer ? self : nil;
+}
+- (id)textureReferenceType {
+    return _dataType == MTLDataTypeTexture ? self : nil;
+}
+- (id)arrayType {
+    return _dataType == MTLDataTypeArray ? self : nil;
+}
+- (MTLDataType)elementType {
+    return _element.dataType;
+}
+- (id)elementStructType {
+    return [_element structType];
+}
+- (id)elementPointerType {
+    return [_element pointerType];
+}
+- (id)elementTextureReferenceType {
+    return [_element textureReferenceType];
+}
+- (id)elementArrayType {
+    return [_element arrayType];
+}
+@end
+
 @interface CUBindingInfo : NSObject
 @property NSString *name;
 @property NSUInteger index, arrayLength, bufferDataSize;
@@ -125,7 +173,7 @@ static NSDictionary *readConstants(MTLFunctionConstantValues *values, NSString *
 @property MTLBindingAccess access;
 @property MTLTextureType textureType;
 @property MTLDataType textureDataType, bufferDataType;
-@property id bufferStructType, bufferPointerType;
+@property CUReflectedType *bufferStructType, *bufferPointerType;
 @end
 
 @implementation CUBindingInfo
@@ -142,7 +190,7 @@ static NSDictionary *readConstants(MTLFunctionConstantValues *values, NSString *
     return NO;
 }
 - (NSUInteger)bufferAlignment {
-    return 16;
+    return _bufferPointerType.alignment ?: 16;
 }
 - (NSUInteger)threadgroupMemoryAlignment {
     return 16;
@@ -166,21 +214,41 @@ static NSDictionary *readConstants(MTLFunctionConstantValues *values, NSString *
 }
 @end
 
-static CUKernelArgumentInfo *kernelArgument(NSString *node) {
-    NSString *type = [[node componentsSeparatedByString:@"!\"air.arg_type_name\", !\""].lastObject
-                         componentsSeparatedByString:@"\""]
-                         .firstObject;
-    if (![node containsString:@"!\"air.arg_type_name\""] || !type.length)
+static NSDictionary<NSString *, NSString *> *airNodes(NSString *source) {
+    NSMutableDictionary *nodes = [NSMutableDictionary dictionary];
+    [source enumerateLinesUsingBlock:^(NSString *line, BOOL *stop) {
+      if (![line hasPrefix:@"!"] || ![line hasSuffix:@"}"])
+          return;
+      NSRange start = [line rangeOfString:@" = !{"];
+      if (start.location == NSNotFound)
+          return;
+      nodes[[line substringToIndex:start.location]] = [line
+          substringWithRange:NSMakeRange(NSMaxRange(start), line.length - 1 - NSMaxRange(start))];
+    }];
+    return nodes;
+}
+
+static NSString *airValue(NSString *node, NSString *key) {
+    if (!node)
         return nil;
-    CUKernelArgumentInfo *argument = [CUKernelArgumentInfo new];
-    argument.typeName = type;
-    argument.type = (MTLBindingType)18;
-    argument.arrayLength = 1;
-    argument.name = [node containsString:@"!\"air.arg_name\""]
-                        ? [[node componentsSeparatedByString:@"!\"air.arg_name\", !\""].lastObject
-                              componentsSeparatedByString:@"\""]
-                              .firstObject
-                        : @"";
+    NSRange marker = [node rangeOfString:[NSString stringWithFormat:@"!\"air.%@\", ", key]];
+    if (marker.location == NSNotFound)
+        return nil;
+    NSString *value = [node substringFromIndex:NSMaxRange(marker)];
+    if ([value hasPrefix:@"!\""])
+        return [[value substringFromIndex:2] componentsSeparatedByString:@"\""].firstObject;
+    if ([value hasPrefix:@"i32 "])
+        value = [value substringFromIndex:4];
+    return [value componentsSeparatedByString:@","].firstObject;
+}
+
+static MTLDataType metalType(NSString *type) {
+    if ([type hasPrefix:@"packed_"])
+        type = [type substringFromIndex:7];
+    if ([type hasPrefix:@"texture"] || [type hasPrefix:@"depth"])
+        return MTLDataTypeTexture;
+    if ([type isEqual:@"sampler"])
+        return MTLDataTypeSampler;
     NSDictionary *types = @{
         @"float" : @(MTLDataTypeFloat),
         @"half" : @(MTLDataTypeHalf),
@@ -188,7 +256,11 @@ static CUKernelArgumentInfo *kernelArgument(NSString *node) {
         @"uint" : @(MTLDataTypeUInt),
         @"bool" : @(MTLDataTypeBool),
         @"short" : @(MTLDataTypeShort),
-        @"ushort" : @(MTLDataTypeUShort)
+        @"ushort" : @(MTLDataTypeUShort),
+        @"uchar" : @(MTLDataTypeUChar),
+        @"char" : @(MTLDataTypeChar),
+        @"long" : @(MTLDataTypeLong),
+        @"ulong" : @(MTLDataTypeULong)
     };
     for (NSString *prefix in types) {
         if (![type hasPrefix:prefix])
@@ -201,16 +273,134 @@ static CUKernelArgumentInfo *kernelArgument(NSString *node) {
             if (rows >= 2 && rows <= 4)
                 offset = 4 + (lanes - 2) * 3 + rows - 2;
         }
-        argument.dataType = (MTLDataType)([types[prefix] unsignedIntegerValue] + offset);
-        break;
+        return (MTLDataType)([types[prefix] unsignedIntegerValue] + offset);
     }
-    if ([type hasPrefix:@"texture"])
-        argument.dataType = MTLDataTypeTexture;
-    if ([type isEqual:@"sampler"])
-        argument.dataType = MTLDataTypeSampler;
+    return MTLDataTypeNone;
+}
+
+static CUKernelArgumentInfo *kernelArgument(NSString *node) {
+    NSString *type = airValue(node, @"arg_type_name");
+    if (!type.length)
+        return nil;
+    CUKernelArgumentInfo *argument = [CUKernelArgumentInfo new];
+    argument.typeName = type;
+    argument.type = (MTLBindingType)18;
+    argument.arrayLength = 1;
+    argument.name = airValue(node, @"arg_name") ?: @"";
+    argument.dataType = metalType(type);
     if ([node containsString:@"!\"air.ci_pointer\""])
         argument.dataType = MTLDataTypePointer;
     return argument;
+}
+
+static MTLBindingAccess airAccess(NSString *node) {
+    if ([node containsString:@"!\"air.read_write\""])
+        return MTLBindingAccessReadWrite;
+    if ([node containsString:@"!\"air.write\""])
+        return MTLBindingAccessWriteOnly;
+    return MTLBindingAccessReadOnly;
+}
+
+static CUReflectedType *pointerType(CUReflectedType *element, NSString *node, NSUInteger size) {
+    CUReflectedType *pointer = [CUReflectedType new];
+    pointer.dataType = MTLDataTypePointer;
+    pointer.element = element;
+    pointer.elementIsArgumentBuffer = [node containsString:@"!\"air.indirect_buffer\""];
+    pointer.access = airAccess(node);
+    pointer.dataSize = [airValue(node, @"arg_type_size") integerValue] ?: size;
+    pointer.alignment = [airValue(node, @"arg_type_align_size") integerValue] ?: 16;
+    return pointer;
+}
+
+// AIR encodes each member as offset, element size, array length, type and name. A preceding
+// structure reference supplies its children. A trailing reference supplies its resource ID.
+// https://github.com/nullmoth/nvidia-macos-driver/blob/87e524ab36f12d17c04626d6cf7fc3bde1cc63e4/translator/translator/src/meta/types.rs
+static CUReflectedType *reflectStruct(NSString *key, NSDictionary *nodes, NSMutableDictionary *seen,
+                                      unsigned depth) {
+    if (!key || !nodes[key] || depth > 16)
+        return nil;
+    if (seen[key])
+        return seen[key] == NSNull.null ? nil : seen[key];
+    seen[key] = NSNull.null;
+    static NSRegularExpression *pattern;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      pattern = [NSRegularExpression
+          regularExpressionWithPattern:
+              @"(?:!\"air.struct_type_info\", (!\\d+), )?i32 (\\d+), i32 (\\d+), i32 (\\d+), "
+               "!\"([^\"]*)\", !\"([^\"]*)\"(?:, !\"air.indirect_argument\", (!\\d+|i32 \\d+))?"
+                               options:0
+                                 error:NULL];
+    });
+    CUReflectedType *structure = [CUReflectedType new];
+    structure.dataType = MTLDataTypeStruct;
+    NSMutableArray *members = [NSMutableArray array];
+    NSString *body = nodes[key];
+    for (NSTextCheckingResult *match in [pattern matchesInString:body
+                                                         options:0
+                                                           range:NSMakeRange(0, body.length)]) {
+        NSString * (^field)(NSUInteger) = ^NSString *(NSUInteger i) {
+          NSRange r = [match rangeAtIndex:i];
+          return r.location == NSNotFound ? nil : [body substringWithRange:r];
+        };
+        NSUInteger size = field(3).integerValue, length = field(4).integerValue;
+        NSString *type = field(5), *resource = field(7);
+        NSString *node = resource ? nodes[resource] : nil;
+        NSUInteger index = [resource hasPrefix:@"i32 "]
+                               ? [resource substringFromIndex:4].integerValue
+                               : [airValue(node, @"location_index") integerValue];
+        if ([type hasPrefix:@"array<"] && [type hasSuffix:@">"]) {
+            NSRange comma = [type rangeOfString:@"," options:NSBackwardsSearch];
+            if (comma.location != NSNotFound && comma.location > 6) {
+                length = [type substringFromIndex:NSMaxRange(comma)].integerValue;
+                if (length)
+                    size /= length;
+                type = [type substringWithRange:NSMakeRange(6, comma.location - 6)];
+            }
+        }
+        CUReflectedType *nested =
+            reflectStruct(field(1) ?: airValue(node, @"struct_type_info"), nodes, seen, depth + 1);
+        CUReflectedType *member = [CUReflectedType new];
+        member.dataType = nested ? MTLDataTypeStruct : metalType(type);
+        member.members = nested.members;
+        if (member.dataType == MTLDataTypeTexture) {
+            member.isDepthTexture = [type hasPrefix:@"depth"];
+            member.access = airAccess(node);
+            member.textureDataType = metalType([type componentsSeparatedByString:@"<"].lastObject);
+            BOOL array = [type containsString:@"_array"];
+            member.textureType = array ? MTLTextureType2DArray : MTLTextureType2D;
+            if ([type containsString:@"1d"])
+                member.textureType = array ? MTLTextureType1DArray : MTLTextureType1D;
+            if ([type containsString:@"3d"])
+                member.textureType = MTLTextureType3D;
+            if ([type containsString:@"cube"])
+                member.textureType = array ? MTLTextureTypeCubeArray : MTLTextureTypeCube;
+            if ([type containsString:@"2d_ms"])
+                member.textureType =
+                    array ? MTLTextureType2DMultisampleArray : MTLTextureType2DMultisample;
+            if ([type containsString:@"texture_buffer"])
+                member.textureType = MTLTextureTypeTextureBuffer;
+        } else if ([node containsString:@"!\"air.buffer\""] ||
+                   [node containsString:@"!\"air.indirect_buffer\""]) {
+            member = pointerType(member, node, size);
+        }
+        if (length) {
+            CUReflectedType *array = [CUReflectedType new];
+            array.dataType = MTLDataTypeArray;
+            array.element = member;
+            array.arrayLength = length;
+            array.stride = size;
+            array.argumentIndexStride = resource ? 1 : 0;
+            member = array;
+        }
+        member.argumentIndex = index;
+        member.offset = field(2).integerValue;
+        member.name = field(6);
+        [members addObject:member];
+    }
+    structure.members = members;
+    seen[key] = structure;
+    return structure;
 }
 
 @interface CUReflection : NSObject
@@ -338,22 +528,14 @@ id CUComputeReflection(id function) {
         kernelArguments = @[];
         if (![_source containsString:@"!air.ci ="] && ![_source containsString:@"!air.visible ="])
             return;
-        NSMutableDictionary *nodes = [NSMutableDictionary dictionary];
+        NSDictionary *nodes = airNodes(_source);
         NSString *entry = [NSString stringWithFormat:@"@%@, ", _name];
-        __block NSArray *signature = nil;
-        [_source enumerateLinesUsingBlock:^(NSString *line, BOOL *stop) {
-          if (![line hasPrefix:@"!"] || ![line hasSuffix:@"}"])
-              return;
-          NSRange start = [line rangeOfString:@" = !{"];
-          if (start.location == NSNotFound)
-              return;
-          NSString *body =
-              [line substringWithRange:NSMakeRange(NSMaxRange(start),
-                                                   line.length - 1 - NSMaxRange(start))];
-          nodes[[line substringToIndex:start.location]] = body;
-          if ([body containsString:entry])
-              signature = [body componentsSeparatedByString:@", "];
-        }];
+        NSArray *signature = nil;
+        for (NSString *body in nodes.allValues)
+            if ([body containsString:entry]) {
+                signature = [body componentsSeparatedByString:@", "];
+                break;
+            }
         if (signature.count < 3)
             return;
         NSString *output = nodes[signature[1]];
@@ -389,30 +571,60 @@ id CUComputeReflection(id function) {
     if (!shader)
         return @[];
     NSMutableArray *arguments = [NSMutableArray array];
-    NSRegularExpression *metadata = [NSRegularExpression
-        regularExpressionWithPattern:
-            @"!\"air\\.(buffer|texture|sampler|indirect_buffer)\"[^\\n]*?\"air.location_index\", "
-            @"i32 (\\d+)[^\\n]*?\"air.arg_name\", !\"([^\"]+)\""
-                             options:0
-                               error:NULL];
-    NSMutableDictionary *names = [NSMutableDictionary dictionary];
-    for (NSTextCheckingResult *match in [metadata matchesInString:_source
-                                                          options:0
-                                                            range:NSMakeRange(0, _source.length)]) {
-        NSString *kind = [_source substringWithRange:[match rangeAtIndex:1]];
-        if ([kind isEqual:@"indirect_buffer"])
-            kind = @"buffer";
-        names[[kind stringByAppendingString:[_source substringWithRange:[match rangeAtIndex:2]]]] =
-            [_source substringWithRange:[match rangeAtIndex:3]];
+    NSDictionary *nodes = airNodes(_source);
+    NSMutableDictionary *parameters = [NSMutableDictionary dictionary];
+    NSString *roots = nodes[[@"!air." stringByAppendingString:_stage]];
+    for (NSString *root in [roots componentsSeparatedByString:@", "]) {
+        NSArray *signature = [nodes[root] componentsSeparatedByString:@", "];
+        if (signature.count < 3)
+            continue;
+        for (NSString *ref in [nodes[signature[2]] componentsSeparatedByString:@", "]) {
+            NSString *node = nodes[ref], *slot = airValue(node, @"location_index");
+            if (!slot)
+                continue;
+            NSString *kind = nil;
+            if ([node containsString:@"!\"air.texture\""])
+                kind = @"texture";
+            if ([node containsString:@"!\"air.sampler\""])
+                kind = @"sampler";
+            if ([node containsString:@"!\"air.buffer\""] ||
+                [node containsString:@"!\"air.indirect_buffer\""])
+                kind = @"buffer";
+            if (kind)
+                parameters[[kind stringByAppendingString:slot]] = node;
+        }
     }
-    for (NSUInteger i = 0; i < shader->bindingCount; i++) {
-        CUBinding b = shader->bindings[i];
+    // Vulkan expands embedded resources into extra descriptors. Metal reflects the enclosing
+    // argument buffer once, even if no direct load from that buffer survived translation.
+    NSMutableIndexSet *embedded = [NSMutableIndexSet indexSet],
+                      *parents = [NSMutableIndexSet indexSet];
+    for (NSDictionary *item in shader.reflection[@"bindings"]) {
+        NSDictionary *source = item[@"embedded_source"], *location = item[@"descriptor"];
+        if (![source isKindOfClass:NSDictionary.class] ||
+            ![location isKindOfClass:NSDictionary.class])
+            continue;
+        [embedded addIndex:[location[@"binding"] unsignedIntValue]];
+        [parents addIndex:[source[@"buffer_index"] unsignedIntValue]];
+    }
+    NSMutableDictionary *seen = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < shader->bindingCount || parents.count; i++) {
+        CUBinding b;
+        if (i < shader->bindingCount) {
+            b = shader->bindings[i];
+            if ([embedded containsIndex:b.binding])
+                continue;
+        } else {
+            b = (CUBinding){.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            .index = (uint32_t)parents.firstIndex,
+                            .count = 1};
+        }
         if (b.sampler || b.fetch)
             continue;
         CUBindingInfo *arg = [CUBindingInfo new];
         NSString *kind;
         if (b.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
             kind = @"buffer";
+            [parents removeIndex:b.index];
             arg.type = MTLBindingTypeBuffer;
             arg.bufferDataSize = b.size;
             arg.bufferDataType = MTLDataTypePointer;
@@ -426,10 +638,29 @@ id CUComputeReflection(id function) {
             arg.textureType = b.textureType;
         }
         NSString *key = [kind stringByAppendingFormat:@"%u", b.index];
-        arg.name = names[key] ?: key;
+        NSString *node = parameters[key];
+        arg.name = airValue(node, @"arg_name") ?: key;
         arg.index = b.index;
         arg.arrayLength = b.count;
         arg.access = b.writable ? MTLBindingAccessReadWrite : MTLBindingAccessReadOnly;
+        if (node)
+            arg.access = airAccess(node);
+        if (arg.type == MTLBindingTypeBuffer && node) {
+            CUReflectedType *element =
+                reflectStruct(airValue(node, @"struct_type_info"), nodes, seen, 0);
+            arg.bufferStructType = element;
+            if (element)
+                arg.bufferDataType = MTLDataTypeStruct;
+            else {
+                element = [CUReflectedType new];
+                element.dataType = metalType(airValue(node, @"arg_type_name"));
+            }
+            if (!arg.bufferDataSize)
+                arg.bufferDataSize = [airValue(node, @"buffer_size") integerValue];
+            arg.bufferPointerType = pointerType(element, node, arg.bufferDataSize);
+            if (!arg.bufferDataSize)
+                arg.bufferDataSize = arg.bufferPointerType.dataSize;
+        }
         [arguments addObject:arg];
     }
     return arguments;

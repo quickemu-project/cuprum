@@ -5,6 +5,7 @@
 #import "Shader.h"
 #import "nvmtl_fetch_copy.h"
 #import <CommonCrypto/CommonDigest.h>
+#import <ctype.h>
 #import <dlfcn.h>
 
 id CUShaderError(NSError **error, NSString *message) {
@@ -60,6 +61,167 @@ static void diagnostic(void *info, void *context) {
     // Keep a malformed bitcode module from invoking LLVM's default fatal handler.
 }
 
+// https://llvm.org/docs/OpaquePointers.html
+// Walk backwards over a complete type, including the result type of a function pointer.
+static char *pointeeStart(char *line, char *end, char **address) {
+    char *p = end;
+    while (p > line) {
+        char last = *--p;
+        if (last == ' ')
+            continue;
+        if (last == '"') {
+            while (p > line && p[-1] != '"')
+                --p;
+            return p - line >= 2 && p[-2] == '%' ? p - 2 : NULL;
+        }
+        char open = last == ')'   ? '('
+                    : last == ']' ? '['
+                    : last == '>' ? '<'
+                    : last == '}' ? '{'
+                                  : 0;
+        if (!open) {
+            while (p > line && (isalnum((unsigned char)p[-1]) || strchr("%._$-", p[-1])))
+                --p;
+            return p;
+        }
+        int outer = p + 1 == end;
+        unsigned depth = 1;
+        int quoted = 0;
+        while (p > line && depth) {
+            --p;
+            if (*p == '"')
+                quoted = !quoted;
+            if (!quoted)
+                depth += (*p == last) - (*p == open);
+        }
+        if (depth)
+            return NULL;
+        if (open != '(')
+            return p;
+        if (p - line >= 10 && !memcmp(p - 10, " addrspace", 10)) {
+            p -= 10;
+            if (outer)
+                *address = p;
+        }
+    }
+    return NULL;
+}
+
+static void opaquePointers(char *text) {
+    char *out = text, *line = text, *lastPointerEnd = NULL;
+    int quoted = 0, comment = 0;
+    for (char *in = text; *in; in++) {
+        if (*in == '\n') {
+            line = out + 1;
+            comment = quoted = 0;
+        } else if (*in == '"' && !comment)
+            quoted = !quoted;
+        else if (*in == ';' && !quoted)
+            comment = 1;
+        else if (*in == '*' && !comment && !quoted) {
+            char *address = NULL;
+            char *start = pointeeStart(line, out, &address);
+            if (out == lastPointerEnd)
+                address = NULL;
+            if (start && (address ?: out) - start >= 2) {
+                size_t length = address ? out - address : 0;
+                if (length)
+                    memmove(start + 3, address, length);
+                memcpy(start, "ptr", 3);
+                out = start + 3 + length;
+                lastPointerEnd = out;
+                continue;
+            }
+        }
+        *out++ = *in;
+    }
+    *out = 0;
+}
+
+// Intel's fragment compiler can select the wrong half of a register on alternating pixels.
+// Widen the bits, not the floating-point value, to preserve NaNs and signed zero.
+// https://github.com/llvm/llvm-project/blob/llvmorg-15.0.7/llvm/include/llvm-c/Core.h
+static void widenFacingSelects(void *library, void *context, void *module) {
+    typedef void *Ref;
+    enum { Half = 1, Integer = 8, Vector = 13, Xor = 25, Select = 46 };
+#define LLVM_API(result, name, ...)                                                                \
+    result (*name)(__VA_ARGS__) = dlsym(library, "LLVM" #name);                                    \
+    if (!name)                                                                                     \
+    return
+    LLVM_API(Ref, GetFirstFunction, Ref);
+    LLVM_API(Ref, GetNextFunction, Ref);
+    LLVM_API(Ref, GetFirstBasicBlock, Ref);
+    LLVM_API(Ref, GetNextBasicBlock, Ref);
+    LLVM_API(Ref, GetFirstInstruction, Ref);
+    LLVM_API(Ref, GetNextInstruction, Ref);
+    LLVM_API(unsigned, GetInstructionOpcode, Ref);
+    LLVM_API(Ref, GetOperand, Ref, unsigned);
+    LLVM_API(Ref, IsAArgument, Ref);
+    LLVM_API(Ref, IsAInstruction, Ref);
+    LLVM_API(Ref, IsAConstantInt, Ref);
+    LLVM_API(Ref, TypeOf, Ref);
+    LLVM_API(unsigned, GetTypeKind, Ref);
+    LLVM_API(Ref, GetElementType, Ref);
+    LLVM_API(unsigned, GetIntTypeWidth, Ref);
+    LLVM_API(unsigned, GetVectorSize, Ref);
+    LLVM_API(Ref, VectorType, Ref, unsigned);
+    LLVM_API(Ref, Int16TypeInContext, Ref);
+    LLVM_API(Ref, Int32TypeInContext, Ref);
+    LLVM_API(Ref, CreateBuilderInContext, Ref);
+    LLVM_API(void, PositionBuilderBefore, Ref, Ref);
+    LLVM_API(Ref, BuildBitCast, Ref, Ref, Ref, const char *);
+    LLVM_API(Ref, BuildZExt, Ref, Ref, Ref, const char *);
+    LLVM_API(Ref, BuildSelect, Ref, Ref, Ref, Ref, const char *);
+    LLVM_API(Ref, BuildTrunc, Ref, Ref, Ref, const char *);
+    LLVM_API(void, ReplaceAllUsesWith, Ref, Ref);
+    LLVM_API(void, InstructionEraseFromParent, Ref);
+    LLVM_API(void, DisposeBuilder, Ref);
+#undef LLVM_API
+    Ref builder = CreateBuilderInContext(context);
+    for (Ref fn = GetFirstFunction(module); fn; fn = GetNextFunction(fn)) {
+        for (Ref block = GetFirstBasicBlock(fn); block; block = GetNextBasicBlock(block)) {
+            Ref next;
+            for (Ref inst = GetFirstInstruction(block); inst; inst = next) {
+                next = GetNextInstruction(inst);
+                if (GetInstructionOpcode(inst) != Select)
+                    continue;
+                Ref test = GetOperand(inst, 0), condition = test;
+                if (IsAInstruction(test) && GetInstructionOpcode(test) == Xor) {
+                    Ref left = GetOperand(test, 0), right = GetOperand(test, 1);
+                    if (IsAConstantInt(right))
+                        condition = left;
+                    else if (IsAConstantInt(left))
+                        condition = right;
+                }
+                if (!IsAArgument(condition) || GetTypeKind(TypeOf(condition)) != Integer)
+                    continue;
+                Ref type = TypeOf(inst);
+                int vector = GetTypeKind(type) == Vector;
+                Ref scalar = vector ? GetElementType(type) : type;
+                if (GetTypeKind(scalar) != Half &&
+                    (GetTypeKind(scalar) != Integer || GetIntTypeWidth(scalar) != 16))
+                    continue;
+                Ref narrow = Int16TypeInContext(context), wide = Int32TypeInContext(context);
+                if (vector) {
+                    narrow = VectorType(narrow, GetVectorSize(type));
+                    wide = VectorType(wide, GetVectorSize(type));
+                }
+                PositionBuilderBefore(builder, inst);
+                Ref operands[2];
+                for (unsigned i = 0; i < 2; i++) {
+                    Ref bits = BuildBitCast(builder, GetOperand(inst, i + 1), narrow, "");
+                    operands[i] = BuildZExt(builder, bits, wide, "");
+                }
+                Ref selected = BuildSelect(builder, test, operands[0], operands[1], "");
+                Ref bits = BuildTrunc(builder, selected, narrow, "");
+                ReplaceAllUsesWith(inst, BuildBitCast(builder, bits, type, ""));
+                InstructionEraseFromParent(inst);
+            }
+        }
+    }
+    DisposeBuilder(builder);
+}
+
 NSString *CUDisassemble(NSData *bitcode) {
     if (!bitcode.length || !CUCompilerLLVM())
         return nil;
@@ -89,7 +251,16 @@ NSString *CUDisassemble(NSData *bitcode) {
     void *module = NULL;
     if (bytes && !parse(ctx, bytes, &module) && module) {
         char *ir = print(module);
+        CUDevice *device = CUGetDevice();
+        if (ir && device && device->properties.vendorID == 0x8086 &&
+            strstr(ir, "air.front_facing")) {
+            widenFacingSelects(CUCompilerLLVM(), ctx, module);
+            discard(ir);
+            ir = print(module);
+        }
         if (ir) {
+            if (strchr(ir, '*'))
+                opaquePointers(ir);
             source = [NSString stringWithUTF8String:ir];
             discard(ir);
         }
@@ -98,15 +269,6 @@ NSString *CUDisassemble(NSData *bitcode) {
     if (bytes)
         release(bytes);
     dispose(ctx);
-    if (!opaque && [source containsString:@"*"]) {
-        // Older GPUCompiler prints typed pointers, but AIR function constants need opaque operands.
-        NSString *pattern = @"(?:%\"[^\"\\n]+\"|%[\\w.]+|\\bi\\d+|\\bhalf|\\bfloat|\\bdouble|<\\d+ "
-                            @"x \\w+>|\\[\\d+ x \\w+\\])( addrspace\\(\\d+\\))?\\*";
-        source = [source stringByReplacingOccurrencesOfString:pattern
-                                                   withString:@"ptr$1"
-                                                      options:NSRegularExpressionSearch
-                                                        range:NSMakeRange(0, source.length)];
-    }
     return source;
 }
 
