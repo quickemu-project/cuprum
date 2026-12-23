@@ -1,0 +1,9 @@
+diff --git a/src/virtio/vulkan/vn_renderer_macos.c b/src/virtio/vulkan/vn_renderer_macos.c
+--- a/src/virtio/vulkan/vn_renderer_macos.c
++++ b/src/virtio/vulkan/vn_renderer_macos.c
+@@ -24,2 +24,5 @@
+ #include <IOKit/IOKitLib.h>
++#if __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 120000
++#define kIOMainPortDefault kIOMasterPortDefault
++#endif
+ #include <mach/mach.h>

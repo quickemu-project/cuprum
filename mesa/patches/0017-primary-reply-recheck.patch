@@ -1,0 +1,63 @@
+diff --git a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -6,6 +6,8 @@
+ #include "vn_ring.h"
+
+ #include <sys/resource.h>
++
++#include "util/detect_arch.h"
+
+ #include "venus-protocol/vn_protocol_driver_transport.h"
+
+@@ -194,7 +196,7 @@
+ }
+
+ static void
+-vn_ring_wait_seqno(struct vn_ring *ring, uint32_t seqno)
++vn_ring_wait_seqno(struct vn_ring *ring, uint32_t seqno, UNUSED bool reply)
+ {
+    /* A renderer wait incurs several hops and the renderer might poll
+     * repeatedly anyway.  Let's just poll here.
+@@ -208,6 +210,23 @@
+          vn_relax_fini(&relax_state);
+          return;
+       }
++#if DETECT_OS_APPLE && DETECT_ARCH_X86_64
++      /* Darwin's sched_yield may delay a short reply by a scheduler tick.
++       * Recheck only before the first yield of a primary-ring reply, then
++       * retain the original relaxation and watchdog path. */
++      if (reply && reason == VN_RELAX_REASON_RING_SEQNO && !relax_state.iter) {
++         const int64_t start = os_time_get_nano();
++         bool ready;
++         do {
++            __builtin_ia32_pause();
++            ready = vn_ring_get_seqno_status(ring, seqno);
++         } while (!ready && os_time_get_nano() - start < 100000);
++         if (ready) {
++            vn_relax_fini(&relax_state);
++            return;
++         }
++      }
++#endif
+       vn_relax(&relax_state);
+    } while (true);
+ }
+@@ -218,7 +237,7 @@
+    /* load from tail rather than ring->cur for atomicity */
+    const uint32_t pending_seqno =
+       atomic_load_explicit(ring->shared.tail, memory_order_relaxed);
+-   vn_ring_wait_seqno(ring, pending_seqno);
++   vn_ring_wait_seqno(ring, pending_seqno, false);
+ }
+
+ static bool
+@@ -732,7 +751,7 @@
+          void *reply_ptr = submit->reply_shmem->mmap_ptr + reply_offset;
+          submit->reply =
+             VN_CS_DECODER_INITIALIZER(reply_ptr, submit->reply_size);
+-         vn_ring_wait_seqno(ring, submit->ring_seqno);
++         vn_ring_wait_seqno(ring, submit->ring_seqno, true);
+       } else {
+          vn_renderer_shmem_unref(ring->instance->renderer,
+                                  submit->reply_shmem);

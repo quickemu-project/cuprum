@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>org.quickemu.Cuprum.watch</string>
+    <key>ProgramArguments</key>
+    <array><string>/Library/Application Support/Cuprum/cuprum-watch.sh</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>StartInterval</key><integer>1800</integer>
+    <key>WatchPaths</key>
+    <array>
+        <string>/dev/console</string>
+        <string>/Library/GPUBundles</string>
+        <string>/System/Library/Extensions</string>
+    </array>
+</dict>
+</plist>

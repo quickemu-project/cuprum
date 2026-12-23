@@ -4,10 +4,9 @@ Cuprum will expose a Metal device to macOS applications in a virtual machine.
 The guest driver will use Vulkan through Mesa Venus. The host will run
 unmodified QEMU and retain control of the physical GPU.
 
-This document describes the intended implementation. The repository contains
-the [interface headers](../vendor/nullmoth/README.md) and development tools,
-not a working driver. The first target is x86_64 macOS Tahoe on Linux with
-an AMD Radeon 8060S and Mesa RADV.
+This document describes the intended behaviour, not a record of guest tests.
+The first target is x86_64 macOS Ventura on Linux with an AMD Radeon 8060S
+and Mesa RADV.
 
 ## How a frame reaches the display
 
@@ -70,7 +69,7 @@ and release mappings. Do not pass kernel pointers to clients.
 
 ## Boot and installation
 
-For Tahoe, put only the transport in the VM's OpenCore image. Install the
+On Big Sur and later, put only the transport in the VM's OpenCore image. Install the
 framebuffer and accelerator in the guest's auxiliary kernel collection.
 The transport must leave the firmware display available during macOS
 installation and Recovery. Do not claim the display until the accelerator
@@ -81,7 +80,11 @@ before changing boot settings. Record the previous settings so removal can
 restore them. Do not replace Apple's guest agent, serial or balloon drivers.
 UTM supplies SPICE integration independently.
 
-### Surviving a macOS update
+On Catalina, use the native boot caches for all three extensions instead.
+Ventura does not need a system copy. Its WebKit content processes can
+select the Metal device directly.
+
+### Surviving a macOS update on Sonoma, Sequoia and Tahoe
 
 WindowServer can start before a launch daemon. A boot link into the system
 volume can therefore fail before any repair job runs. An OS update replaces
@@ -116,9 +119,9 @@ Treat kernel class layouts, method slots and Metal interfaces as specific to
 a macOS build. Verify them before enabling a new release. A successful link
 does not prove that WindowServer can use the driver.
 
-The first milestone is a correctly rendered frame on a real guest. The
-desktop milestone also requires usable Finder input, hardware Safari WebGL,
-a real macOS update, clean shutdown and a working recovery path. See the
+The Ventura milestone needs a populated Finder window, correct Metal pixels
+and ordered completions, readable Safari pages, hardware WebGL and a clean
+shutdown. The Tahoe milestone adds a real update and recovery. See the
 [verification procedure](development.md#guest-verification).
 
 ## Primary references

@@ -1,0 +1,23 @@
+diff --git a/src/meson.build b/src/meson.build
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -69,7 +69,7 @@ endif
+ if with_any_intel
+   subdir('intel')
+ endif
+-if system_has_kms_drm or with_gallium_virgl
++if system_has_kms_drm or with_gallium_virgl or with_virtio_vk
+   subdir('virtio')
+ endif
+ if with_gallium_radeonsi or with_amd_vk or with_gallium_r300 or with_gallium_r600
+diff --git a/src/virtio/meson.build b/src/virtio/meson.build
+--- a/src/virtio/meson.build
++++ b/src/virtio/meson.build
+@@ -7,4 +7,6 @@ inc_virtio_vdrm = include_directories('./vdrm')
+ if with_virtio_vk
+   subdir('vulkan')
+ endif
+-subdir('vdrm')
++if system_has_kms_drm or with_gallium_virgl
++  subdir('vdrm')
++endif

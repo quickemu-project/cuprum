@@ -1,0 +1,21 @@
+diff --git a/src/virtio/vulkan/vn_renderer_macos.c b/src/virtio/vulkan/vn_renderer_macos.c
+--- a/src/virtio/vulkan/vn_renderer_macos.c
++++ b/src/virtio/vulkan/vn_renderer_macos.c
+@@ -193,8 +193,16 @@ virtgpu_ioctl_map(struct virtgpu *gpu, uint32_t gem_handle, size_t size)
+    mach_vm_address_t addr = 0;
+    mach_vm_size_t mapped = 0;
++   IOOptionBits options = kIOMapAnywhere;
++   if (out[1] == VGPU_MAP_CACHE_CACHED)
++      options |= kIOMapCopybackCache;
++   else if (out[1] == VGPU_MAP_CACHE_UNCACHED)
++      options |= kIOMapInhibitCache;
++   else if (out[1] == VGPU_MAP_CACHE_WC)
++      options |= kIOMapWriteCombineCache;
++
+    const kern_return_t kr =
+       IOConnectMapMemory64(gpu->conn, gem_handle, mach_task_self(), &addr,
+-                           &mapped, kIOMapAnywhere);
++                           &mapped, options);
+    if (kr != KERN_SUCCESS || !addr) {
+       vn_log(gpu->instance, "failed to map resource %u: 0x%x", gem_handle,
+              kr);

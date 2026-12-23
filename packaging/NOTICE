@@ -1,0 +1,13 @@
+Cuprum is licensed under GPL-3.0-only. See LICENSE.
+
+Cuprum uses graphics headers and adapts Metal support from NullMoth Systems.
+Copyright (c) 2026 NullMoth Systems and contributors. GPL-3.0-only.
+https://github.com/nullmoth/nvidia-macos-driver/tree/9b26f2568be635f99f492371d9d409112d43a1a7
+
+Mesa 25.0.7 and Venus: see licenses/Mesa.rst and licenses/Venus.txt.
+https://archive.mesa3d.org/mesa-25.0.7.tar.xz
+
+The shader translator uses LGPL-3.0-or-later. See NOTICE,
+libnvmtl_translate.LICENSE, libnvmtl_translate.COPYING and
+translator-rust-crates.txt in CuprumMetal.bundle/Contents/Resources.
+https://github.com/nullmoth/nvidia-macos-driver/tree/87e524ab36f12d17c04626d6cf7fc3bde1cc63e4/translator

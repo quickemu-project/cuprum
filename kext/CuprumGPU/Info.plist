@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>org.quickemu.CuprumGPU</string>
+    <key>CFBundleExecutable</key><string>CuprumGPU</string>
+    <key>CFBundleName</key><string>CuprumGPU</string>
+    <key>CFBundlePackageType</key><string>KEXT</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleVersion</key><string>1.0.0</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>OSBundleRequired</key><string>Root</string>
+    <key>OSBundleLibraries</key>
+    <dict>
+        <key>com.apple.kpi.iokit</key><string>19.0</string>
+        <key>com.apple.kpi.bsd</key><string>19.0</string>
+        <key>com.apple.kpi.mach</key><string>19.0</string>
+        <key>com.apple.kpi.libkern</key><string>19.0</string>
+        <key>com.apple.iokit.IOPCIFamily</key><string>2.9</string>
+    </dict>
+    <key>IOKitPersonalities</key>
+    <dict>
+        <key>CuprumGPU</key>
+        <dict>
+            <key>CFBundleIdentifier</key><string>org.quickemu.CuprumGPU</string>
+            <key>IOClass</key><string>CuprumGPU</string>
+            <key>IOProviderClass</key><string>IOPCIDevice</string>
+            <key>IOPCIPrimaryMatch</key><string>0x10501af4</string>
+            <key>IOProbeScore</key><integer>20000</integer>
+        </dict>
+        <key>CuprumFramebufferSlot</key>
+        <dict>
+            <key>CFBundleIdentifier</key><string>org.quickemu.CuprumGPU</string>
+            <key>IOClass</key><string>CuprumFramebufferSlot</string>
+            <key>IOProviderClass</key><string>IOPCIDevice</string>
+            <key>IOPCIPrimaryMatch</key><string>0x10501af4</string>
+            <key>IOMatchCategory</key><string>IOFramebuffer</string>
+            <key>IOProbeScore</key><integer>30000</integer>
+        </dict>
+    </dict>
+</dict>
+</plist>

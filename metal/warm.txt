@@ -1,0 +1,12 @@
+GPUPass
+UberCompositeFragment
+UberCompositeVertex
+UberResampleLanczosFragmentBGRA
+VTMTSComputeFunction
+fixed_frag_lph_cpf
+fixed_frag_lph_cph
+fixed_vert_lph_gen
+fixed_vert_lph_spc
+primitive_image_fragment
+sum_rgba_columns
+sum_rgba_rows

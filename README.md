@@ -7,7 +7,8 @@ without PCI passthrough or a patched QEMU. A guest application uses Metal.
 Cuprum translates its work to Vulkan. Mesa Venus carries that work through
 the virtual GPU to the host.
 
-**Status:** Design and development tools. There is no driver to install yet.
+**Status:** Experimental driver for disposable x86_64 guests. Read the
+[installation guide](docs/INSTALL.md) before changing guest boot security.
 
 ## Scope
 
@@ -15,9 +16,9 @@ Cuprum owns the graphics path, from the guest's display and Metal plug-in
 to driver installation and recovery after macOS updates. Quickemu configures
 the VM. Apple's guest services and UTM's SPICE tools remain separate.
 
-The first target is a Tahoe desktop on an AMD Radeon host. Success means
-that WindowServer stays accelerated through an OS update and that Safari
-renders WebGL 1 and 2 on the GPU after recovery.
+The first target is Ventura 13.7.8 on a Radeon 8060S host. The desktop,
+Metal command completion and hardware WebGL in Safari need separate guest
+checks. Recovery after a Tahoe update is a later validation target.
 
 ## Development
 

@@ -1,0 +1,11 @@
+diff --git a/src/virtio/vulkan/vn_image.c b/src/virtio/vulkan/vn_image.c
+--- a/src/virtio/vulkan/vn_image.c
++++ b/src/virtio/vulkan/vn_image.c
+@@ -22,6 +22,6 @@
+ #include "vn_physical_device.h"
+ #include "vn_wsi.h"
+
+-#define IMAGE_REQS_CACHE_MAX_ENTRIES 500
++#define IMAGE_REQS_CACHE_MAX_ENTRIES 4096
+
+ /* image commands */

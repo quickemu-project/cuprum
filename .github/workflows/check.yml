@@ -3,7 +3,7 @@ name: Source checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, ww-1129]
 
 permissions:
   contents: read

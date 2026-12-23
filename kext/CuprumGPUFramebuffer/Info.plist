@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>org.quickemu.CuprumGPUFramebuffer</string>
+    <key>CFBundleExecutable</key><string>CuprumGPUFramebuffer</string>
+    <key>CFBundleName</key><string>CuprumGPUFramebuffer</string>
+    <key>CFBundlePackageType</key><string>KEXT</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundleVersion</key><string>1.0.0</string>
+    <key>IOKitPersonalities</key>
+    <dict>
+        <key>CuprumGPUFramebufferAppleParavirt</key>
+        <dict>
+            <key>CFBundleIdentifier</key><string>org.quickemu.CuprumGPUFramebuffer</string>
+            <key>IOClass</key><string>CuprumGPUFramebufferAppleParavirt</string>
+            <key>IOProviderClass</key><string>CuprumDisplay</string>
+            <key>IOMatchCategory</key><string>IOFramebuffer</string>
+            <key>IOProbeScore</key><integer>2000</integer>
+        </dict>
+    </dict>
+    <key>OSBundleLibraries</key>
+    <dict>
+        <key>com.apple.iokit.IOGraphicsFamily</key><string>1.0.0b1</string>
+        <key>com.apple.kpi.iokit</key><string>19.0</string>
+        <key>com.apple.kpi.libkern</key><string>19.0</string>
+        <key>com.apple.kpi.mach</key><string>19.0</string>
+        <key>com.apple.kpi.unsupported</key><string>19.0</string>
+    </dict>
+</dict>
+</plist>
