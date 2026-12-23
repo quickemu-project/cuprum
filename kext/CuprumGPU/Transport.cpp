@@ -2,6 +2,7 @@
 #include "CuprumGPU.hpp"
 #include "Wire.hpp"
 #include "Client.hpp"
+#include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOFilterInterruptEventSource.h>
 #include <IOKit/IORangeAllocator.h>
 #include <IOKit/IOTimerEventSource.h>
@@ -107,17 +108,25 @@ bool CuprumGPU::discover() {
             if ((low & 7) != 4 || !size || ((size | offset) & 4095))
                 continue;
             uint64_t base = (uint64_t(pci->configRead32(reg + 4)) << 32) | (low & ~15u);
-            for (unsigned n = 0; base && n < pci->getDeviceMemoryCount(); ++n) {
+            if (!base || offset > UINT64_MAX - base || size > UINT64_MAX - base - offset)
+                continue;
+            for (unsigned n = 0; n < pci->getDeviceMemoryCount(); ++n) {
                 auto md = reinterpret_cast<IOMemoryDescriptor *>(pci->getDeviceMemoryWithIndex(n));
-                if (!md || md->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone) != base ||
-                    offset > md->getLength() || size > md->getLength() - offset)
+                if (!md || md->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone) != base)
                     continue;
+                if (offset > md->getLength() || size > md->getLength() - offset)
+                    return false;
                 window = md;
                 window->retain();
                 windowOffset = offset;
-                windowSize = size;
                 break;
             }
+            // Ventura can list only the high dword of BAR4 as an I/O port. QEMU
+            // dedicates the whole 64-bit, prefetchable BAR to the host-visible window.
+            if (!window && bar == 4 && (low & 8) && !offset && !(size & (size - 1)) &&
+                !(base & (size - 1)))
+                window = IODeviceMemory::withRange(base, size);
+            windowSize = size;
             continue;
         }
         if (!bars[bar])
@@ -142,8 +151,6 @@ bool CuprumGPU::discover() {
 }
 
 bool CuprumGPU::initialise() {
-    if (!discover())
-        return false;
     ranges = IORangeAllocator::withRange(windowSize - 1, 4096, 256, IORangeAllocator::kLocking);
     queues = static_cast<CuprumQueue *>(IOMallocZero(sizeof(CuprumQueue) * 2));
     loop = IOWorkLoop::workLoop();

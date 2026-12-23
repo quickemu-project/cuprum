@@ -57,27 +57,33 @@ IOService *CuprumFramebufferSlot::probe(IOService *provider, SInt32 *score) {
 }
 
 bool CuprumGPU::start(IOService *provider) {
-    if (!IOService::start(provider))
+    auto fail = [this, provider](const char *stage) {
+        provider->setProperty("CuprumGPUStartFailure", stage);
+        IOLog("CuprumGPU: start failed at %s\n", stage);
+        if (surfacesReady)
+            shutdown();
         return false;
+    };
+    if (!IOService::start(provider))
+        return fail("IOService");
     pci = OSDynamicCast(IOPCIDevice, provider);
     queueLock = IOLockAlloc();
     displayLock = IOLockAlloc();
     if (!pci || !queueLock || !displayLock || !surfaces.init(this))
-        return false;
+        return fail("driver state");
     surfacesReady = true;
     // The accelerator also binds directly to this provider. Do not open it exclusively.
     pci->setMemoryEnable(true);
     pci->setBusMasterEnable(true);
-    if (!initialise() || !venusProbe()) {
-        IOLog("CuprumGPU: cannot initialise Venus transport\n");
-        shutdown();
-        return false;
-    }
+    if (!discover())
+        return fail("PCI capabilities and host memory");
+    if (!initialise())
+        return fail("virtio features and queues");
+    if (!venusProbe())
+        return fail("Venus capset and context");
     queryDisplay();
-    if (!features()) {
-        shutdown();
-        return false;
-    }
+    if (!features())
+        return fail("display query");
     setProperty("Venus", 1, 32);
     setProperty("HostVisibleBytes", windowSize, 64);
     auto display = new CuprumDisplay;
@@ -85,9 +91,9 @@ bool CuprumGPU::start(IOService *provider) {
         if (display && display->getProvider() == this)
             display->detach(this);
         OSSafeReleaseNULL(display);
-        shutdown();
-        return false;
+        return fail("display service");
     }
+    provider->removeProperty("CuprumGPUStartFailure");
     registerService();
     display->registerService();
     display->release();
