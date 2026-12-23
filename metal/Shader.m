@@ -885,6 +885,8 @@ static NSRange bitcodeRange(NSData *data, NSUInteger offset, NSUInteger end) {
     exports = [external copy];
     if (!strcmp(getprogname(), "WindowServer"))
         [self warmShaders];
+    if (error)
+        *error = nil;
     return self;
 }
 
@@ -1005,6 +1007,8 @@ static NSRange bitcodeRange(NSData *data, NSUInteger offset, NSUInteger end) {
     function.constants = readConstants(values, source);
     if (!function.constants)
         return CUShaderError(error, @"Unsupported Metal function constant");
+    if (error)
+        *error = nil;
     return function;
 }
 
@@ -1159,6 +1163,8 @@ static NSRange bitcodeRange(NSData *data, NSUInteger offset, NSUInteger end) {
     if ([native isKindOfClass:CULibrary.class]) {
         if (dependencies.count)
             ((CULibrary *)native).dependencies = dependencies;
+        if (error)
+            *error = nil;
         return native;
     }
     NSData *data = [native respondsToSelector:@selector(libraryDataContents)]
@@ -1289,6 +1295,8 @@ static NSRange bitcodeRange(NSData *data, NSUInteger offset, NSUInteger end) {
         return CUShaderError(error, @"Expected a dynamic Metal library");
     CUDynamicLibrary *result = [CUDynamicLibrary new];
     result.library = (CULibrary *)library;
+    if (error)
+        *error = nil;
     return result;
 }
 - (id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL *)url error:(NSError **)error {
@@ -1315,6 +1323,8 @@ static NSRange bitcodeRange(NSData *data, NSUInteger offset, NSUInteger end) {
         archive.entries = entries.mutableCopy;
         CURegisterShaders(entries);
     }
+    if (error)
+        *error = nil;
     return archive;
 }
 @end

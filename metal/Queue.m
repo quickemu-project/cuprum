@@ -143,6 +143,12 @@
     return self;
 }
 
+// QuartzCore sends both hints. Venus has one submission queue with fixed priority.
+- (void)setSubmissionQueue:(dispatch_queue_t)target {
+}
+- (void)setGPUPriority:(NSUInteger)priority {
+}
+
 - (void)setCompletionQueue:(dispatch_queue_t)target {
     @synchronized(self) {
         callbacks = dispatch_queue_create_with_target("org.quickemu.cuprum.handlers",

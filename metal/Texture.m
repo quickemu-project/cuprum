@@ -222,6 +222,24 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
 }
 
 @implementation CUBuffer
+- (instancetype)initStandinWithDevice:(id<MTLDevice>)device
+                          bytesNoCopy:(void *)bytes
+                               length:(NSUInteger)length
+                          deallocator:(void (^)(void *, NSUInteger))release {
+    // QuartzCore can supply an empty stand-in. Vulkan still needs non-zero storage.
+    self = (CUBuffer *)[device newBufferWithLength:length ?: 4
+                                           options:MTLResourceStorageModeShared];
+    if (self) {
+        self.length = length;
+        external = bytes;
+        releaseBytes = [release copy];
+        if (bytes)
+            memcpy(mapped, bytes, length);
+        else
+            memset(mapped, 0, length);
+    }
+    return self;
+}
 - (void *)contents {
     return external ?: mapped;
 }

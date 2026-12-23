@@ -7,6 +7,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <ctype.h>
 #import <dlfcn.h>
+#import <os/log.h>
 
 id CUShaderError(NSError **error, NSString *message) {
     if (error)
@@ -292,6 +293,9 @@ static BOOL loadTranslator(void) {
       NSString *path = CUResourcePath(@"libnvmtl_translate.dylib");
       if (!path)
           return;
+      // Cuprum binds individual textures, not the translator's set 2 heap and binding 640 table.
+      if (setenv("NVMTL_NO_BINDLESS_ALL", "1", 1))
+          return;
       void *library = dlopen(path.fileSystemRepresentation, RTLD_LOCAL | RTLD_NOW);
       if (!library)
           return;
@@ -458,7 +462,7 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
         @"Always"
     ];
     NSUInteger op = [compare indexOfObject:state[@"compare_function"] ?: @"None"];
-    if (op != NSNotFound) {
+    if (op != NSNotFound && op != MTLCompareFunctionNever) {
         descriptor.compareEnable = VK_TRUE;
         descriptor.compareOp = (VkCompareOp)op;
     }
@@ -521,8 +525,10 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
     }
     if (fetch) {
         uint32_t *converted = nvmtl_spirv_fetch_to_texture(words, count, &count);
-        if (!converted)
+        if (!converted) {
+            os_log_error(OS_LOG_DEFAULT, "CuprumMetal: cannot convert framebuffer fetch");
             return nil;
+        }
         blob = [NSMutableData dataWithBytesNoCopy:converted length:count * 4 freeWhenDone:YES];
     }
     bindings = calloc(used.count, sizeof(CUBinding));
@@ -610,15 +616,21 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
             b->type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             b->index = (uint32_t)n - 480;
             b->writable = YES;
-        } else
+        } else {
+            os_log_error(OS_LOG_DEFAULT, "CuprumMetal: unsupported shader binding %lu",
+                         (unsigned long)n);
             return nil;
+        }
     }
     _spirv = blob;
     VkShaderModuleCreateInfo descriptor = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                                            .codeSize = blob.length,
                                            .pCode = blob.bytes};
-    if (vkCreateShaderModule(gpu->vk, &descriptor, NULL, &module) != VK_SUCCESS)
+    VkResult result = vkCreateShaderModule(gpu->vk, &descriptor, NULL, &module);
+    if (result != VK_SUCCESS) {
+        os_log_error(OS_LOG_DEFAULT, "CuprumMetal: vkCreateShaderModule failed: %d", result);
         return nil;
+    }
     return self;
 }
 @end
@@ -657,6 +669,8 @@ void CURegisterShaders(NSDictionary *entries) {
 
 CUShader *CUCompile(CUFunction *function, NSUInteger samples, const uint32_t *lengths,
                     MTLStageInputOutputDescriptor *stageIn, NSError **error) {
+    if (error)
+        *error = nil;
     if (!loadTranslator() || !function.source.length)
         return CUShaderError(error, @"No translator or AIR module");
     NSData *layout = layoutWords(stageIn);
@@ -679,7 +693,7 @@ CUShader *CUCompile(CUFunction *function, NSUInteger samples, const uint32_t *le
                            error:NULL] fileModificationDate];
     });
     NSString *key = cacheKey(@[
-        @1, version ?: @0, @(capabilities), function.source, function.stage, @(samples), keys,
+        @2, version ?: @0, @(capabilities), function.source, function.stage, @(samples), keys,
         values, memory, layout
     ]);
     if (!key)

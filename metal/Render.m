@@ -396,6 +396,9 @@ typedef struct {
                                  options:(MTLPipelineOption)options
                               reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection
                                    error:(NSError **)error {
+    // CoreDisplay reads the error even when pipeline creation succeeds.
+    if (error)
+        *error = nil;
     CUFunction *vertex = CUGetFunction(descriptor.vertexFunction, error);
     if (!vertex)
         return nil;

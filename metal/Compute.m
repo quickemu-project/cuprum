@@ -432,6 +432,8 @@
                                   options:(MTLPipelineOption)options
                                reflection:(MTLAutoreleasedComputePipelineReflection *)reflection
                                     error:(NSError **)error {
+    if (error)
+        *error = nil;
     CUComputePipeline *state = [CUComputePipeline new];
     state->gpu = self;
     state->function = CUGetFunction(descriptor.computeFunction, error);
