@@ -197,7 +197,7 @@ typedef struct {
     uint32_t streamCount, attributeCount;
 }
 - (BOOL)configure:(MTLRenderPipelineDescriptor *)source;
-- (VkPipeline)pipelineFor:(const CURasterState *)state;
+- (VkPipeline)pipelineFor:(const CURasterState *)state commandBuffer:(CUCommandBuffer *)cb;
 @end
 
 @implementation CURenderPipeline
@@ -244,7 +244,7 @@ typedef struct {
     return YES;
 }
 
-- (VkPipeline)pipelineFor:(const CURasterState *)state {
+- (VkPipeline)pipelineFor:(const CURasterState *)state commandBuffer:(CUCommandBuffer *)cb {
     NSData *key = [NSData dataWithBytes:state length:sizeof *state];
     @synchronized(self) {
         VkPipeline pipeline = [variants[key] pointerValue];
@@ -339,9 +339,15 @@ typedef struct {
                                              .pColorBlendState = &blend,
                                              .pDynamicState = &dynamic,
                                              .layout = layout};
-        if (vkCreateGraphicsPipelines(gpu->vk, VK_NULL_HANDLE, 1, &info, NULL, &pipeline) !=
-            VK_SUCCESS)
+        VkResult result =
+            vkCreateGraphicsPipelines(gpu->vk, VK_NULL_HANDLE, 1, &info, NULL, &pipeline);
+        if (result != VK_SUCCESS) {
+            [cb fail:[NSString
+                         stringWithFormat:@"vkCreateGraphicsPipelines failed (%d) for %@ + %@",
+                                          result, descriptor.vertexFunction.name,
+                                          descriptor.fragmentFunction.name]];
             return VK_NULL_HANDLE;
+        }
         variants[key] = [NSValue valueWithPointer:pipeline];
         return pipeline;
     }
@@ -531,6 +537,7 @@ static BOOL integerColor(MTLPixelFormat format) {
     VkExtent2D extent;
     VkRect2D scissors[16];
     CUTexture *packed, *resolved;
+    CUTexture *zeroFetch;
     BOOL rendering;
     CUVisibility *visibility;
     VkDeviceSize visibilityOffset;
@@ -1061,32 +1068,55 @@ invalid:
 
 - (BOOL)copyAttachment:(NSUInteger)slot {
     if (slot >= 8)
-        return NO;
+        return
+            [self reject:[NSString stringWithFormat:@"Framebuffer input %lu out of range", slot]];
     MTLRenderPassColorAttachmentDescriptor *a = pass.colorAttachments[slot];
     CUTexture *source = (CUTexture *)a.texture;
-    if (!source || source.sampleCount != 1)
-        return NO;
+    // Specialised Core Animation shaders can still declare absent colour inputs.
+    // Fetch uses pixel coordinates, so the zero image must cover the whole pass.
+    if (!source && zeroFetch) {
+        fragment->fetch[slot] = zeroFetch;
+        return YES;
+    }
     [self barrier];
     CUTexture *copy = fragment->fetch[slot];
     if (!copy) {
-        MTLTextureDescriptor *d =
-            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:source.pixelFormat
-                                                               width:extent.width
-                                                              height:extent.height
-                                                           mipmapped:NO];
+        MTLTextureDescriptor *d = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:source ? source.pixelFormat
+                                                      : MTLPixelFormatRGBA8Unorm
+                                         width:extent.width
+                                        height:extent.height
+                                     mipmapped:NO];
         d.storageMode = MTLStorageModePrivate;
         d.usage = MTLTextureUsageShaderRead;
         fragment->fetch[slot] = copy = (CUTexture *)[self.device newTextureWithDescriptor:d];
         if (!copy)
-            return NO;
+            return [self
+                reject:[NSString stringWithFormat:
+                                     @"Cannot allocate %ux%u framebuffer input %lu (format %lu)",
+                                     extent.width, extent.height, slot, d.pixelFormat]];
         [cb track:copy write:YES];
     }
-    VkImageCopy region = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, source->level + a.level,
-                                             source->slice + a.slice, 1},
-                          .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                          .extent = {extent.width, extent.height, 1}};
-    vkCmdCopyImage(cb->cmd, source->image, VK_IMAGE_LAYOUT_GENERAL, copy->image,
-                   VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+    if (!source) {
+        zeroFetch = copy;
+        VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkClearColorValue clear = {0};
+        vkCmdClearColorImage(cb->cmd, copy->image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+    } else {
+        VkImageSubresourceLayers src = {VK_IMAGE_ASPECT_COLOR_BIT, source->level + a.level,
+                                        source->slice + a.slice, 1};
+        VkImageSubresourceLayers dst = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        VkExtent3D size = {extent.width, extent.height, 1};
+        if (source.sampleCount > 1) {
+            VkImageResolve region = {.srcSubresource = src, .dstSubresource = dst, .extent = size};
+            vkCmdResolveImage(cb->cmd, source->image, VK_IMAGE_LAYOUT_GENERAL, copy->image,
+                              VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        } else {
+            VkImageCopy region = {.srcSubresource = src, .dstSubresource = dst, .extent = size};
+            vkCmdCopyImage(cb->cmd, source->image, VK_IMAGE_LAYOUT_GENERAL, copy->image,
+                           VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        }
+    }
     [self barrier];
     return YES;
 }
@@ -1104,15 +1134,17 @@ invalid:
     return [self prepareTopology:VK_PRIMITIVE_TOPOLOGY_PATCH_LIST];
 }
 - (BOOL)prepareDraw:(MTLPrimitiveType)primitive {
-    return primitive <= MTLPrimitiveTypeTriangleStrip &&
-           [self prepareTopology:(VkPrimitiveTopology)primitive];
+    if (primitive > MTLPrimitiveTypeTriangleStrip)
+        return [self reject:[NSString stringWithFormat:@"Unsupported primitive %lu", primitive]];
+    return [self prepareTopology:(VkPrimitiveTopology)primitive];
 }
 - (BOOL)prepareTopology:(VkPrimitiveTopology)primitive {
-    if (!pipeline || pipeline->gpu != cb->gpu ||
-        ((pipeline->tess != nil) != (primitive == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST)))
-        return NO;
+    if (!pipeline || pipeline->gpu != cb->gpu)
+        return [self reject:pipeline ? @"Wrong render pipeline device" : @"No render pipeline set"];
+    if ((pipeline->tess != nil) != (primitive == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST))
+        return [self reject:@"Render pipeline and patch topology disagree"];
     raster.primitive = primitive;
-    VkPipeline handle = [pipeline pipelineFor:&raster];
+    VkPipeline handle = [pipeline pipelineFor:&raster commandBuffer:cb];
     if (!handle)
         return NO;
     [cb keepAlive:pipeline];
@@ -1129,8 +1161,16 @@ invalid:
     for (unsigned i = 0; i < pipeline->streamCount; i++) {
         uint32_t slot = pipeline->streams[i].binding;
         CUBuffer *buffer = vertex->buffers[slot];
-        if (!buffer || buffer->gpu != cb->gpu || vertex->offsets[slot] >= buffer.length)
-            return NO;
+        if (!buffer || buffer->gpu != cb->gpu)
+            return
+                [self reject:[NSString stringWithFormat:@"Vertex buffer %u for %@: %@", slot,
+                                                        pipeline->descriptor.vertexFunction.name,
+                                                        buffer ? @"wrong device" : @"not bound"]];
+        if (vertex->offsets[slot] >= buffer.length)
+            return [self
+                reject:[NSString
+                           stringWithFormat:@"Vertex buffer %u: offset %llu outside %lu bytes",
+                                            slot, vertex->offsets[slot], buffer.length]];
         [cb track:buffer write:NO];
         vkCmdBindVertexBuffers(cb->cmd, slot, 1, &buffer->buffer, &vertex->offsets[slot]);
     }
@@ -1144,9 +1184,13 @@ invalid:
          offset:(NSUInteger)offset
           count:(NSUInteger)count {
     NSUInteger width = type == MTLIndexTypeUInt16 ? 2 : 4;
-    if (!buffer || buffer->gpu != cb->gpu || offset >= buffer.length || offset % width ||
-        count > (buffer.length - offset) / width)
-        return NO;
+    if (!buffer || buffer->gpu != cb->gpu)
+        return [self reject:buffer ? @"Wrong index buffer device" : @"Missing index buffer"];
+    if (offset >= buffer.length || offset % width || count > (buffer.length - offset) / width)
+        return
+            [self reject:[NSString stringWithFormat:
+                                       @"Index range %lu x %lu at offset %lu invalid for %lu bytes",
+                                       count, width, offset, buffer.length]];
     [cb track:buffer write:NO];
     vkCmdBindIndexBuffer(cb->cmd, buffer->buffer, offset,
                          width == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
@@ -1175,7 +1219,7 @@ invalid:
     if (!count || !instances)
         return;
     if (![self prepareDraw:type])
-        return [cb fail:@"Cannot bind draw pipeline or resources"];
+        return;
     vkCmdDraw(cb->cmd, count, instances, first, base);
     [self finishWrites];
 }
@@ -1218,7 +1262,7 @@ invalid:
         return;
     if (![self indices:(CUBuffer *)buffer type:indexType offset:offset count:count] ||
         ![self prepareDraw:type])
-        return [cb fail:@"Invalid indexed draw"];
+        return;
     vkCmdDrawIndexed(cb->cmd, count, instances, 0, vertexBase, base);
     [self finishWrites];
 }

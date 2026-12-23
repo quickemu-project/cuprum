@@ -3,6 +3,7 @@
 // https://github.com/nullmoth/nvidia-macos-driver/tree/9b26f2568be635f99f492371d9d409112d43a1a7/kexts/NVRMAGDC
 #include <IOKit/IOLib.h>
 #include <IOKit/graphics/IOFramebuffer.h>
+#include <sys/kauth.h>
 #include "AppleGraphicsDeviceControl_re.h"
 
 class CuprumDeviceControl : public AppleGraphicsDeviceControl {
@@ -69,10 +70,14 @@ IOReturn CuprumDeviceControl::vendor_doDeviceAttribute(unsigned cmd, unsigned lo
         words[0] = 2;
         for (unsigned i = 8; i <= 12; ++i)
             words[i] = 1;
-        // Only return IOService pointers on kernel-internal requests.
-        if (!args || current_task() == kernel_task) {
+        // AGDC calls us on the requesting thread. It converts these objects into
+        // registry IDs in filtered_doDeviceAttribute before copying the map out.
+        uid_t uid = kauth_cred_getuid(kauth_cred_get());
+        if (current_task() == kernel_task || uid == 0 || uid == 88) {
             IOService *objects[] = {getProvider(), display};
             memcpy(words + 13, objects, sizeof(objects));
+            if (args)
+                setProperty("CuprumGPUMapFramebufferID", display->getRegistryEntryID(), 64);
         }
         return kIOReturnSuccess;
     }
@@ -102,7 +107,7 @@ IOReturn CuprumDeviceControl::vendor_doDeviceAttribute(unsigned cmd, unsigned lo
     auto &t = info.detailedInfo.v2;
     uint32_t selector[2];
     memcpy(selector, input, sizeof(selector));
-    if (selector[0])
+    if (selector[0] || (cmd == 0x711 && selector[1] != 0x10))
         return kIOReturnUnsupported;
     bzero(output, size);
     if (cmd == 0x711) {

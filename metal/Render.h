@@ -44,6 +44,7 @@
 @property(copy) NSString *label;
 - (instancetype)initWithCommandBuffer:(CUCommandBuffer *)commandBuffer;
 - (BOOL)bind:(CUPipelineLayout *)pipeline stage:(NSUInteger)stage resources:(CUBindings *)resources;
+- (BOOL)reject:(NSString *)reason;
 - (void)barrier;
 - (void)finishWrites;
 - (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage;

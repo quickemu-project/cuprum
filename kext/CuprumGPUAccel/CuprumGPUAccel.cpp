@@ -649,6 +649,8 @@ IOReturn CuprumGPUAccel::newUserClient(task_t owner, void *security, UInt32 type
         *out = client;
     } else {
         IOReturn rc = IOGraphicsAccelerator2::newUserClient(owner, security, type, out);
+        if (windowServer && type == 4)
+            setProperty("CuprumGPUPipeOpenResult", static_cast<uint32_t>(rc), 32);
         if (rc)
             return rc;
     }

@@ -110,6 +110,10 @@
 - (id<MTLDevice>)device {
     return cb->gpu;
 }
+- (BOOL)reject:(NSString *)reason {
+    [cb fail:reason];
+    return NO;
+}
 - (void)insertDebugSignpost:(NSString *)string {
 }
 - (void)pushDebugGroup:(NSString *)string {
@@ -195,6 +199,11 @@
     return texture;
 }
 
+- (BOOL)rejectBinding:(CUBinding)b slot:(NSUInteger)slot reason:(NSString *)reason {
+    return [self reject:[NSString stringWithFormat:@"Set %u binding %u slot %lu: %@", b.set,
+                                                   b.binding, slot, reason]];
+}
+
 - (BOOL)bind:(CUPipelineLayout *)pipeline
         stage:(NSUInteger)stage
     resources:(CUBindings *)resources {
@@ -203,7 +212,8 @@
         return YES;
     VkDescriptorSet set = [self allocateSet:pipeline->sets[stage]];
     if (!set)
-        return NO;
+        return
+            [self reject:[NSString stringWithFormat:@"Cannot allocate descriptor set %lu", stage]];
     VkPhysicalDeviceLimits *limits = &cb->gpu->properties.limits;
     for (NSUInteger i = 0; i < shader->bindingCount; i++) {
         CUBinding b = shader->bindings[i];
@@ -221,7 +231,7 @@
             case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
             case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: {
                 if (slot >= 32)
-                    return NO;
+                    return [self rejectBinding:b slot:slot reason:@"buffer index out of range"];
                 CUBuffer *buffer = resources->buffers[slot];
                 if (!buffer) {
                     if (!zeroBuffer || zeroBuffer.length < b.size) {
@@ -229,16 +239,22 @@
                             newBufferWithLength:MAX(4096, b.size)
                                         options:MTLResourceStorageModeShared];
                         if (!zeroBuffer)
-                            return NO;
+                            return [self rejectBinding:b
+                                                  slot:slot
+                                                reason:@"cannot allocate zero buffer"];
                         memset(zeroBuffer.contents, 0, zeroBuffer.length);
                     }
                     buffer = zeroBuffer;
                 }
                 if (!buffer || buffer->gpu != cb->gpu)
-                    return NO;
+                    return [self rejectBinding:b slot:slot reason:@"wrong buffer device"];
                 VkDeviceSize offset = buffer == zeroBuffer ? 0 : resources->offsets[slot];
                 if (offset >= buffer.length)
-                    return NO;
+                    return [self
+                        rejectBinding:b
+                                 slot:slot
+                               reason:[NSString stringWithFormat:@"offset %llu outside %lu bytes",
+                                                                 offset, buffer.length]];
                 BOOL uniform = b.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
                 VkDeviceSize alignment = uniform ? limits->minUniformBufferOffsetAlignment
                                                  : limits->minStorageBufferOffsetAlignment;
@@ -252,7 +268,9 @@
                         (CUBuffer *)[self.device newBufferWithLength:size
                                                              options:MTLResourceStorageModePrivate];
                     if (!scratch)
-                        return NO;
+                        return [self rejectBinding:b
+                                              slot:slot
+                                            reason:@"cannot allocate aligned buffer"];
                     [cb keepAlive:scratch];
                     [self barrier];
                     VkBufferCopy copy = {offset, 0, size};
@@ -281,12 +299,14 @@
                 if (!texture && !b.fetch)
                     texture = [self zeroTexture:b];
                 if (!texture || texture->gpu != cb->gpu)
-                    return NO;
+                    return [self rejectBinding:b
+                                          slot:slot
+                                        reason:texture ? @"wrong texture device" : @"no texture"];
                 [cb track:texture write:b.writable];
                 VkImageView view = b.type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ? texture->attachment
                                                                               : texture->view;
                 if (!view)
-                    return NO;
+                    return [self rejectBinding:b slot:slot reason:@"no image view"];
                 imageInfo[j] =
                     (VkDescriptorImageInfo){VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
                 write.pImageInfo = imageInfo;
@@ -303,7 +323,9 @@
                         state = defaultSampler;
                     }
                     if (!state || state->gpu != cb->gpu)
-                        return NO;
+                        return [self rejectBinding:b
+                                              slot:slot
+                                            reason:state ? @"wrong sampler device" : @"no sampler"];
                     handle = state->sampler;
                     [cb keepAlive:state];
                 }
@@ -312,7 +334,7 @@
                 break;
             }
             default:
-                return NO;
+                return [self rejectBinding:b slot:slot reason:@"unknown descriptor type"];
             }
         }
         vkUpdateDescriptorSets(cb->gpu->vk, 1, &write, 0, NULL);
@@ -514,6 +536,7 @@
 
 @implementation CUComputeEncoder {
     CUComputePipeline *state;
+    uint64_t traceID;
     CUBindings *bindings;
     uint32_t lengths[32];
     MTLRegion stageIn;
@@ -521,8 +544,13 @@
 - (instancetype)initWithCommandBuffer:(CUCommandBuffer *)commandBuffer {
     if (!(self = [super initWithCommandBuffer:commandBuffer]))
         return nil;
+    static _Atomic uint64_t nextTraceID;
+    traceID = ++nextTraceID;
     bindings = [CUBindings new];
     return self;
+}
+- (uint64_t)globalTraceObjectID {
+    return traceID;
 }
 - (MTLDispatchType)dispatchType {
     return MTLDispatchTypeSerial;

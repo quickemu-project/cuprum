@@ -58,8 +58,14 @@ static BOOL displayTarget(CUTexture *texture) {
     if (texture->displayable)
         return YES;
     id marked = CFBridgingRelease(IOSurfaceCopyValue(texture->surface, CFSTR("IsDisplayable")));
-    if (marked)
-        return [marked isEqual:@YES];
+    if (!marked) {
+        id properties =
+            CFBridgingRelease(IOSurfaceCopyValue(texture->surface, CFSTR("CreationProperties")));
+        if ([properties isKindOfClass:NSDictionary.class])
+            marked = properties[@"IsDisplayable"];
+    }
+    if ([marked isKindOfClass:NSNumber.class])
+        return [marked boolValue];
 
     // Some WindowServer builds omit the displayable hint. Only allocate
     // twins for full-sized render targets matching the active display mode.

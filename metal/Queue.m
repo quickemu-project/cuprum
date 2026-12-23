@@ -242,6 +242,7 @@
     VkCommandPool _pool;
     NSMutableArray<CUBatch *> *_batches;
     NSMutableArray *_retained;
+    NSMutableDictionary *_userDictionary;
     NSMutableArray<MTLCommandBufferHandler> *_scheduled, *_completed;
     dispatch_queue_t _delivery;
     NSCondition *_progress;
@@ -280,6 +281,15 @@
         vkDestroyCommandPool(gpu->vk, _pool, NULL);
     if (_hasSlot)
         dispatch_semaphore_signal(_queue->capacity);
+}
+
+// Metal Performance Shaders stores its encoder state on the command buffer.
+- (NSMutableDictionary *)userDictionary {
+    @synchronized(self) {
+        if (!_userDictionary)
+            _userDictionary = [NSMutableDictionary new];
+        return _userDictionary;
+    }
 }
 
 - (BOOL)startBatch {

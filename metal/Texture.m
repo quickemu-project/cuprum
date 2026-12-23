@@ -288,6 +288,17 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
     t.responsibleProcess = self.responsibleProcess;
     return t;
 }
+- (id<MTLTexture>)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+                                         offset:(NSUInteger)offset
+                                    bytesPerRow:(NSUInteger)stride {
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:stride];
+}
+- (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+                                          offset:(NSUInteger)offset
+                                     bytesPerRow:(NSUInteger)stride
+                                   bytesPerImage:(NSUInteger)imageStride {
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:stride];
+}
 - (void)dealloc {
     if (mapped && !allocation)
         vkUnmapMemory(gpu->vk, memory);
