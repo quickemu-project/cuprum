@@ -1,0 +1,9 @@
+.direnv/
+result/
+/build/
+/DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+*.qcow2
+*.dmg
