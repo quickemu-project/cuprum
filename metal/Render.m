@@ -958,6 +958,8 @@ invalid:
     vertex->offsets[slot] = offset;
 }
 - (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)slot {
+    if (!length)
+        return [self setVertexBuffer:nil offset:0 atIndex:slot];
     id<MTLBuffer> buffer = [self.device newBufferWithBytes:bytes
                                                     length:length
                                                    options:MTLResourceStorageModeShared];
@@ -1018,6 +1020,8 @@ invalid:
     fragment->offsets[slot] = offset;
 }
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)slot {
+    if (!length)
+        return [self setFragmentBuffer:nil offset:0 atIndex:slot];
     id<MTLBuffer> buffer = [self.device newBufferWithBytes:bytes
                                                     length:length
                                                    options:MTLResourceStorageModeShared];
