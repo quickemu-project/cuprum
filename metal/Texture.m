@@ -982,16 +982,18 @@ static BOOL cube(MTLTextureType type) {
     NSUInteger element = IOSurfaceGetBytesPerElementOfPlane(s, plane);
     BOOL packed = IOSurfaceGetPixelFormat(s) == '420f' && !plane && count == 2 && element == 1 &&
                   self.pixelFormat == MTLPixelFormatRGBA8Unorm &&
-                  self.usage == MTLTextureUsageShaderRead && self.width * 4 == width;
-    if ((!packed && (width != self.width || (element && element != blockBytes))) ||
-        height != self.height || pitch < self.width * blockBytes ||
-        height > IOSurfaceGetAllocSize(s) / pitch)
+                  self.usage == MTLTextureUsageShaderRead && self.width * 4 == width &&
+                  self.height == height;
+    // Core Image uses smaller textures inside padded intermediate surfaces.
+    if (self.width > width || self.height > height ||
+        (!packed && element && element != blockBytes) || pitch < self.width * blockBytes ||
+        self.height > IOSurfaceGetAllocSize(s) / pitch)
         return NO;
     uintptr_t start = (uintptr_t)IOSurfaceGetBaseAddress(s);
     uintptr_t base = (uintptr_t)IOSurfaceGetBaseAddressOfPlane(s, plane);
     if (!start || base < start ||
         !fits(IOSurfaceGetAllocSize(s), base - start,
-              (height - 1) * pitch + self.width * blockBytes))
+              (self.height - 1) * pitch + self.width * blockBytes))
         return NO;
     surface = (IOSurfaceRef)CFRetain(s);
     _iosurfacePlane = plane;
@@ -1007,7 +1009,7 @@ static BOOL cube(MTLTextureType type) {
     } else
         uses = planeState->uses;
     writerKey = [NSString stringWithFormat:@"CuprumWriter%lu", (unsigned long)plane];
-    staging = (CUBuffer *)[gpu newBufferWithLength:self.width * height * blockBytes
+    staging = (CUBuffer *)[gpu newBufferWithLength:self.width * self.height * blockBytes
                                            options:MTLResourceStorageModeShared];
     return staging != nil;
 }
@@ -1099,16 +1101,16 @@ static BOOL cube(MTLTextureType type) {
     if (d.textureType != MTLTextureType2D || d.depth != 1 || d.arrayLength != 1 ||
         d.sampleCount != 1 || d.mipmapLevelCount != 1)
         return nil;
-    NSString *key = [NSString stringWithFormat:@"%u:%lu:%lu", IOSurfaceGetID(s),
-                                               (unsigned long)plane, (unsigned long)d.pixelFormat];
+    NSString *key = [NSString stringWithFormat:@"%u:%lu:%lu:%lu:%lu", IOSurfaceGetID(s),
+                                               (unsigned long)plane, (unsigned long)d.pixelFormat,
+                                               (unsigned long)d.width, (unsigned long)d.height];
     @synchronized(self) {
         if (!cache)
             cache = [NSMapTable strongToWeakObjectsMapTable];
         CUTexture *base = [cache objectForKey:key];
         if (base) {
-            if (base.width != d.width || base.height != d.height ||
-                (base.width != IOSurfaceGetWidthOfPlane(s, plane) &&
-                 d.usage != MTLTextureUsageShaderRead))
+            NSUInteger element = IOSurfaceGetBytesPerElementOfPlane(s, plane);
+            if (element && element != base->blockBytes && d.usage != MTLTextureUsageShaderRead)
                 return nil;
             CUTexture *t = [base newView:[d copy]
                                   levels:NSMakeRange(0, 1)
