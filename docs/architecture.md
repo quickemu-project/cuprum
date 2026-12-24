@@ -10,25 +10,7 @@ and Mesa RADV.
 
 ## How a frame reaches the display
 
-```mermaid
-flowchart TB
-    subgraph Guest["macOS guest"]
-        App["Metal application or WindowServer"] --> Plugin["Cuprum Metal plug-in"]
-        Plugin -->|Metal shader| Translator["Shader translator"]
-        Translator -->|SPIR-V| Plugin
-        Plugin -->|Vulkan commands and resources| Venus["Mesa Venus Vulkan driver"]
-        Venus -->|User client| Accel["IOKit accelerator"]
-        Accel --> Transport["virtio-gpu transport"]
-        Accel -->|Completed display surface| FB["Framebuffer"]
-        FB -->|Scanout and flush| Transport
-    end
-    subgraph Host["Linux host"]
-        QEMU["QEMU virtio-gpu"] --> Renderer["virglrenderer"]
-        Renderer --> Vulkan["Host Vulkan driver and GPU"]
-        QEMU --> Display["VM display"]
-    end
-    Transport <-->|Virtqueues and shared buffers| QEMU
-```
+![Cuprum sends Metal rendering through Mesa Venus and QEMU to the Linux host GPU. Only WindowServer requests desktop presentation through the accelerator and framebuffer.](architecture.svg)
 
 Rendering and presentation have different completion points. A successful
 Vulkan submission does not mean the display has finished reading the surface.
