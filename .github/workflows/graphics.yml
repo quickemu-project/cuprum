@@ -11,7 +11,7 @@ jobs:
   build:
     strategy:
       matrix:
-        target: ['13.0', '12.0']
+        target: ['13.0', '12.0', '11.0']
     runs-on: macos-15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
