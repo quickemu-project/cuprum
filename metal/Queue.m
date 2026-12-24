@@ -58,6 +58,8 @@
 - (void)notifyListener:(MTLSharedEventListener *)listener
                atValue:(uint64_t)value
                  block:(MTLSharedEventNotificationBlock)block {
+    if (strstr(getprogname(), "WebContent") && value <= 3)
+        os_log(OS_LOG_DEFAULT, "Cuprum: local listener %llu", value);
     __weak CUEvent *event = self;
     BOOL (^notify)(uint64_t) = ^BOOL(uint64_t current) {
       if (current < value)
@@ -224,6 +226,7 @@
           id<MTLSharedEvent> probe = [super newSharedEvent];
           probe.signaledValue = 1;
           local = probe.signaledValue != 1;
+          os_log(OS_LOG_DEFAULT, "Cuprum: using local events: %d", local);
       }
     });
     if (!local) {
@@ -364,6 +367,8 @@
 }
 
 - (void)fail:(NSString *)message {
+    if (!self.error && strstr(getprogname(), "WebContent"))
+        os_log_error(OS_LOG_DEFAULT, "Cuprum: command failed: %{public}@", message);
     if (!self.error)
         self.error = [NSError errorWithDomain:MTLCommandBufferErrorDomain
                                          code:MTLCommandBufferErrorInternal
@@ -398,8 +403,13 @@
 }
 
 - (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value {
+    if (strstr(getprogname(), "WebContent") && value <= 3)
+        os_log(OS_LOG_DEFAULT, "Cuprum: encoding %{public}@ %llu", [event class], value);
     _batches.lastObject->event = ^{
       [(id<MTLSharedEvent>)event setSignaledValue:value];
+      if (strstr(getprogname(), "WebContent") && value <= 3)
+          os_log(OS_LOG_DEFAULT, "Cuprum: signalled %llu",
+                 [(id<MTLSharedEvent>)event signaledValue]);
     };
     [self startBatch];
 }
