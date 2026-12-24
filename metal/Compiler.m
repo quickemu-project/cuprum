@@ -319,9 +319,9 @@ static BOOL loadTranslator(void) {
               capabilities |= 2;
           setCaps(capabilities);
       }
-      // Atomic cache writes trigger fatal WebContent sandbox denials on Big Sur and Monterey.
+      // Atomic cache writes trigger fatal WebContent sandbox denials on Catalina through Monterey.
       int darwin = CUDarwinVersion();
-      if ((darwin == 20 || darwin == 21) && !strcmp(getprogname(), "com.apple.WebKit.WebContent"))
+      if (darwin >= 19 && darwin <= 21 && !strcmp(getprogname(), "com.apple.WebKit.WebContent"))
           return;
       NSFileManager *fm = [NSFileManager defaultManager];
       NSURL *base = [fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
