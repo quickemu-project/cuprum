@@ -15,7 +15,8 @@ mcp:
 
 repository:
   description: Metal for macOS guest VMs. Forged by Vulkan. Delivered by Venus.
-  has_wiki: false
+  homepage: https://quickemu.wimpys.world/
+  has_wiki: true
   has_discussions: false
   has_projects: false
   has_issues: true
@@ -135,7 +136,7 @@ pages:
   generator: static
   path: pages
   links:
-    website: https://wimpys.world/
+    website: https://quickemu.wimpys.world/
     forum: ""
     x: ""
     bluesky: https://bsky.app/profile/wimpys.world
@@ -147,14 +148,11 @@ pages:
     irc: ""
     telegram: ""
     youtube: https://youtube.com/WimpysWorld
-    twitch: https://twitch.tv/WimpysWorld
     peertube: ""
     tiktok: ""
     podcast: https://linuxmatters.sh
     instagram: ""
     pixelfed: ""
-    steam: https://steamcommunity.com/id/wimpress/
-    itchio: https://wimpress.itch.io/
     patreon: ""
     github_sponsors: https://github.com/sponsors/flexiondotorg
     kofi: ""
@@ -170,23 +168,26 @@ pages:
 
 # Social assets are opt-in. Omission or enabled: false leaves social assets unmanaged.
 social:
-  enabled: false
+  enabled: true
   theme: dark
+  accent: "#ffab74"
+  background: "#19162f"
+  platforms: Linux · x86_64 macOS guests
   og:
     output: pages/og.png
     include_preview: false
   readme:
     header: true
-    preferred_links: []
-    community: auto
+    preferred_links: [bluesky, mastodon, linkedin]
+    community: discord
     packages: []
-    demo: true
+    demo: false
     stats: true
     star_history:
-      enabled: true
+      enabled: false
       min_stars: 25
       min_days: 30
-    sponsors: auto
+    sponsors: false
     contributors: true
     footer: true
   live:

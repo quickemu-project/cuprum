@@ -1,12 +1,11 @@
 # Cuprum design and architecture
 
-Cuprum will expose a Metal device to macOS applications in a virtual machine.
-The guest driver will use Vulkan through Mesa Venus. The host will run
-unmodified QEMU and retain control of the physical GPU.
+Cuprum exposes a Metal device to applications in an x86_64 macOS virtual
+machine. The guest driver uses Vulkan through Mesa Venus. The Linux host
+runs unmodified QEMU and retains control of the physical GPU.
 
-This document describes the intended behaviour, not a record of guest tests.
-The first target is x86_64 macOS Ventura on Linux with an AMD Radeon 8060S
-and Mesa RADV.
+This document describes the design. See the [guest results](https://github.com/quickemu-project/cuprum/wiki/Compatibility)
+for the builds and operations tested on an AMD Radeon 8060S with Mesa RADV.
 
 ## How a frame reaches the display
 
@@ -63,8 +62,8 @@ restore them. Do not replace Apple's guest agent, serial or balloon drivers.
 UTM supplies SPICE integration independently.
 
 On Catalina, use the native boot caches for all three extensions instead.
-Ventura does not need a system copy. Its WebKit content processes can
-select the Metal device directly.
+On Catalina through Ventura, WebKit content processes can load the Metal
+bundle from the Data volume without a system copy.
 
 ### Surviving a macOS update on Sonoma, Sequoia and Tahoe
 
@@ -101,10 +100,11 @@ Treat kernel class layouts, method slots and Metal interfaces as specific to
 a macOS build. Verify them before enabling a new release. A successful link
 does not prove that WindowServer can use the driver.
 
-The Ventura milestone needs a populated Finder window, correct Metal pixels
-and ordered completions, readable Safari pages, hardware WebGL and a clean
-shutdown. The Tahoe milestone adds a real update and recovery. See the
-[verification procedure](development.md#guest-verification).
+The Ventura guest displayed a populated Finder window, correct Metal pixels,
+readable Safari pages and hardware WebGL. Command buffers completed in order
+and the guest shut down cleanly. The Tahoe desktop retained acceleration
+after an update removed the system copy. Repair and restart restored hardware
+WebGL. See the [verification procedure](development.md#guest-verification).
 
 ## Primary references
 

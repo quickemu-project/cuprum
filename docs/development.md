@@ -19,7 +19,7 @@ the 31 pinned headers and checks staged and unstaged changes for whitespace erro
 The formatting check includes untracked, non-ignored source files.
 Use `just lint correct` to apply formatting, then review the diff.
 The [source checks workflow](../.github/workflows/check.yml) runs the flake
-and source checks on pull requests and pushes to `main` and `ww-1129`.
+and source checks on pull requests and pushes to `main`.
 
 ## Build the graphics archive
 
@@ -29,15 +29,29 @@ from a clean checkout. Tailor prints its default message before calling
 checks Mesa 25.0.7 and the translator, then installs Rust 1.99.1 with
 its source. It builds Venus into the bundle, not into the host system.
 
-The [graphics workflow](../.github/workflows/graphics.yml) runs that hook
-on macOS 15. It publishes the x86_64 archive, manifest, import report,
-log and checksums in one private artefact. Match `COMMIT` inside the
-archive to the run and follow [the guest instructions](INSTALL.md).
-Neither a build nor the default `just test` verifies a desktop.
+Choose the [target for your guest](INSTALL.md#choose-and-verify-a-kit)
+with `MACOS_MIN`, for example `MACOS_MIN=12.0 just build` for Monterey.
+The default is `13.0`. Save the archive and reports from `dist/` before
+building another target. The filenames do not include the target.
+`10.14` builds a user-space preflight only, without a driver or installer.
 
-`MACOS_MIN` defaults to `13.0`. Values `12.0`, `11.0` and `10.15` select
-older kernel interfaces. `10.14` builds a user-space preflight only.
-These source paths are not claims of guest support.
+For a local build, run `shasum -a 256 Cuprum-graphics-*.tar.gz > SHA256SUMS`
+inside `dist/`. Copy that file and the matching archive to the guest.
+Follow the [verification steps](INSTALL.md#choose-and-verify-a-kit)
+starting with the first checksum command. Compare `COMMIT` with
+`git rev-parse HEAD` from your checkout.
+
+The [Graphics workflow](../.github/workflows/graphics.yml) runs the same
+hook on macOS 15 for each push to `main`. Maintainers can also select
+**Actions > Graphics > Run workflow** and choose `main`. The four targets
+build independently. Each successful job uploads an x86_64 archive,
+manifest, import report, build log and checksums. If a build fails, use
+its log for diagnosis. Do not install a partial artefact.
+
+These artefacts expire. They are not releases. Before an experimental
+release, verify the kits from the intended commit and record the
+[guest checks](#guest-verification) for each configuration you claim.
+Neither a build nor the default `just test` verifies a desktop.
 
 ## Where changes belong
 
