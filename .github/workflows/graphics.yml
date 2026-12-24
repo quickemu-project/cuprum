@@ -2,7 +2,7 @@ name: Graphics
 
 on:
   push:
-    branches: [ww-1129]
+    branches: [ww-1129, parity-candidate]
 
 permissions:
   contents: read

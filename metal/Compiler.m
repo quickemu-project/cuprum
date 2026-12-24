@@ -435,6 +435,8 @@ static VkSamplerAddressMode addressMode(NSString *value) {
 }
 
 static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
+    // The translator divides static pixel coordinates by the texture dimensions.
+    // Vulkan must sample the resulting normalised coordinates.
     VkSamplerCreateInfo descriptor = {
         .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
         .minFilter =
@@ -451,9 +453,8 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
                            ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK
                        : [state[@"border_color"] isEqual:@"OpaqueWhite"]
                            ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE
-                           : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
-        .unnormalizedCoordinates = [state[@"coordinates"] isEqual:@"Pixel"]};
-    if (![state[@"mip_filter"] isEqual:@"None"] && !descriptor.unnormalizedCoordinates) {
+                           : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK};
+    if (![state[@"mip_filter"] isEqual:@"None"] && ![state[@"coordinates"] isEqual:@"Pixel"]) {
         descriptor.minLod = [state[@"lod_min_clamp"] floatValue];
         descriptor.maxLod = [state[@"lod_max_clamp"] floatValue];
     }
