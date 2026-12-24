@@ -91,13 +91,21 @@ fi
 
 WORK=$(mktemp -d /private/var/run/Cuprum.XXXXXXXX)
 names=(CuprumGPUAccel CuprumGPUFramebuffer)
+src="$payload/Extensions"
 if [[ $target == 10.15 ]]; then
     names+=(CuprumGPU)
-    mkdir "$WORK/symbols"
+    # Catalina checks ownership before linking, even for a private prelinked kernel.
+    src="$WORK/kexts"
+    mkdir "$WORK/symbols" "$src"
+    for bundle in "$payload"/{OpenCore/CuprumGPU.kext,Extensions/CuprumGPU{Framebuffer,Accel}.kext}; do
+        ditto --noqtn "$bundle" "$src/${bundle##*/}"
+    done
+    chown -R root:wheel "$src"
+    chmod -R a+rX,go-w "$src"
     kextcache -c "$WORK/prelinkedkernel" -arch x86_64 -K /System/Library/Kernels/kernel \
         -t -uncompressed -symbols "$WORK/symbols" -b org.quickemu.CuprumGPU \
         -b org.quickemu.CuprumGPUAccel -b org.quickemu.CuprumGPUFramebuffer \
-        /System/Library/Extensions "$EXT" "$payload/OpenCore" "$payload/Extensions"
+        /System/Library/Extensions "$EXT" "$src"
     for name in "${names[@]}"; do
         [[ -s "$WORK/symbols/org.quickemu.$name.sym" ]] || fail "Missing native link for $name."
     done
@@ -153,8 +161,6 @@ rollback_extensions() {
 }
 trap rollback_extensions EXIT
 for name in "${names[@]}"; do
-    src="$payload/Extensions"
-    [[ $name != CuprumGPU ]] || src="$payload/OpenCore"
     if [[ -e "$EXT/$name.kext" ]]; then
         mv "$EXT/$name.kext" "$WORK/$name.save"
     else
