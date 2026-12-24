@@ -554,16 +554,19 @@ id CUComputeReflection(id function) {
 }
 - (id)returnType {
     id f = self.nativeFunction;
-    if ([f respondsToSelector:_cmd])
-        return [f returnType];
+    id result = [f respondsToSelector:_cmd] ? [f returnType] : nil;
+    if (result)
+        return result;
     [self readKernelSignature];
     return kernelResult;
 }
 - (NSArray *)arguments {
     if (self.functionType == MTLFunctionTypeVisible) {
         id f = self.nativeFunction;
-        if ([f respondsToSelector:_cmd])
-            return [f arguments];
+        // Sequoia exposes the selectors but returns nil for PortraitFilters kernels.
+        NSArray *arguments = [f respondsToSelector:_cmd] ? [f arguments] : nil;
+        if (arguments)
+            return arguments;
         [self readKernelSignature];
         return kernelArguments;
     }
