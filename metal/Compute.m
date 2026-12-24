@@ -478,6 +478,15 @@
         *reflection = CUComputeReflection(state->function);
     return state;
 }
+// Tahoe's QuartzCore uses this selector for the backdrop luminance pipeline.
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:
+                                   (MTLComputePipelineDescriptor *)descriptor
+                                                               error:(NSError **)error {
+    return [self newComputePipelineStateWithDescriptor:descriptor
+                                               options:0
+                                            reflection:NULL
+                                                 error:error];
+}
 - (id<MTLComputePipelineState>)
     newComputePipelineStateWithFunction:(id<MTLFunction>)function
                                 options:(MTLPipelineOption)options
