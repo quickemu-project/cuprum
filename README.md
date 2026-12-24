@@ -60,9 +60,11 @@ builds, driver commits and limits of each test.
 
 ## Install
 
-The tests used QEMU directly. A stock Quickemu macOS profile can select
-`vmware-svga` instead of virtio-gpu. Check the running VM before changing
-guest security.
+The tests above used QEMU directly. For [fresh VMs](docs/INSTALL.md#install-before-the-first-login),
+use OpenCore v0.5.1 and a Quickemu build that installs Cuprum automatically.
+Released Quickemu lacks automatic installation. Check
+the running VM before changing guest security. A stock macOS profile can
+select `vmware-svga` instead of virtio-gpu.
 
 1. [Check the VM configuration](https://github.com/quickemu-project/cuprum/wiki/Quickemu-configuration). You need
    a Vulkan driver on Linux and QEMU with virtio-gpu, Venus, blob resources

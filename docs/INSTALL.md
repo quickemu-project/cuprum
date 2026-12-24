@@ -19,19 +19,29 @@ path to hardware WebGL.
 
 ## Install before the first login
 
+Use OpenCore v0.5.1 and a Quickemu build that installs Cuprum automatically.
+Released Quickemu does not yet support automatic installation.
 For a fresh x86_64 Quickemu VM on Linux, follow the normal graphical
 macOS installation. Use Linux 6.13 or later, a Vulkan driver and QEMU
 with Venus, blob resources and host memory on `virtio-vga-gl`.
 Quickget downloads a private OpenCore disk with all four Cuprum kits.
 Quickemu selects the kit for the guest's macOS release.
-This experimental path targets Catalina through Tahoe. The first desktop
-has not been verified across these releases.
 
 Leave Setup Assistant untouched on the first boot of the installed system.
 Quickemu uses Apple's built-in guest agent to verify and run the kit.
 Wait for the automatic restart before creating an account. If installation
 stops, check `cuprum.log` in the VM directory on the host. Recovery uses the
 firmware display. Existing VMs keep their configuration.
+
+All seven releases from Catalina to Tahoe reached an accelerated desktop
+at first login and passed both Metal drawing checks. Each test started from
+a copy of an installed guest before account creation.
+In a separate graphical installation on a blank 128 GiB disk with Quickemu
+`fd8dec1` and OpenCore v0.5.1, Tahoe 26.7.5 passed the same checks and
+restarted without reinstalling Cuprum.
+In SPICE, Catalina lacked the menu titles on the left and some Tahoe icons
+lacked detail. Big Sur briefly logged allocation and transaction errors
+but kept updating the desktop.
 
 On Tahoe, CuprumMetal excludes the account helper `mbsystemadministration`
 by default because it crashed while decoding the default HEIF account picture.
