@@ -161,28 +161,128 @@ class CuprumSysMemory : public IOAccelSysMemory {
 };
 OSDefineMetaClassAndStructors(CuprumSysMemory, IOAccelSysMemory);
 
+static IOBufferMemoryDescriptor *allocateVRAM(uint64_t bytes) {
+    auto *pages = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone, bytes,
+        ~4095ULL);
+    if (!pages)
+        return nullptr;
+    if (pages->prepare() != kIOReturnSuccess) {
+        pages->release();
+        return nullptr;
+    }
+    // IOAccelVidMemory publishes one physical base for the entire allocation.
+    IOByteCount span = 0;
+    if (!pages->getPhysicalSegment(0, &span, kIOMemoryMapperNone) || span < bytes) {
+        pages->complete();
+        pages->release();
+        return nullptr;
+    }
+    bzero(pages->getBytesNoCopy(), bytes);
+    return pages;
+}
+
+class CuprumDisplayReserve : public OSObject {
+    OSDeclareDefaultStructors(CuprumDisplayReserve);
+    static constexpr unsigned count = 3;
+    IOBufferMemoryDescriptor *buffers[count] = {};
+    uint64_t size = 0, hiDPI = 0;
+    unsigned largeCount = 0, reported = 0;
+
+  public:
+    using OSObject::init;
+    void fill(IOFramebuffer *fb) {
+        IODisplayModeID mode;
+        IOIndex depth;
+        IOPixelInformation pixels = {};
+        if (fb->getStartupDisplayMode(&mode, &depth) ||
+            fb->getPixelInformation(mode, depth, kIOFBSystemAperture, &pixels)) {
+            IOLog("CuprumGPUAccel: no display mode for VRAM reserve\n");
+            return;
+        }
+        const uint64_t stride = (uint64_t(pixels.bytesPerRow) + 255) & ~255ULL;
+        if (!stride || stride > 3840 * 4 || !pixels.activeHeight || pixels.activeHeight > 2400)
+            return;
+        const uint64_t bytes = (stride * pixels.activeHeight + 4095) & ~4095ULL;
+        // CuprumGPUFramebuffer clears the startup mode's default flag only when its
+        // EDID advertises the doubled mode. WindowServer can select either at login.
+        IODisplayModeInformation info = {};
+        if (!fb->getInformationForDisplayMode(mode, &info) &&
+            !(info.flags & kDisplayModeDefaultFlag) && pixels.bytesPerRow <= 1920 * 4 &&
+            pixels.activeHeight <= 1200) {
+            const uint64_t pitch = (2ULL * pixels.bytesPerRow + 255) & ~255ULL;
+            hiDPI = (pitch * 2 * pixels.activeHeight + 4095) & ~4095ULL;
+        }
+        uint64_t capacity = hiDPI ? hiDPI : bytes;
+        for (auto &buffer : buffers) {
+            buffer = allocateVRAM(capacity);
+            if (!buffer && capacity > bytes) {
+                IOLog("CuprumGPUAccel: cannot reserve %llu HiDPI bytes\n", capacity);
+                capacity = bytes;
+                buffer = allocateVRAM(bytes);
+            }
+            if (!buffer) {
+                IOLog("CuprumGPUAccel: cannot reserve %llu display bytes\n", bytes);
+                break;
+            }
+            if (capacity > bytes)
+                ++largeCount;
+        }
+        __atomic_store_n(&size, bytes, __ATOMIC_RELEASE);
+    }
+    IOBufferMemoryDescriptor *take(uint64_t length, uint64_t bytes) {
+        const uint64_t normal = __atomic_load_n(&size, __ATOMIC_ACQUIRE);
+        const uint64_t doubled = normal ? hiDPI : 0;
+        // Take small buffers first. Never recycle a buffer while an aperture can still map it.
+        unsigned limit = bytes == normal ? count : bytes == doubled ? largeCount : 0;
+        while (limit) {
+            if (auto *pages = __atomic_exchange_n(&buffers[--limit], nullptr, __ATOMIC_ACQ_REL)) {
+                pages->setLength(length);
+                return pages;
+            }
+        }
+        const unsigned reason = bytes == normal ? 1 : bytes == doubled ? 2 : 4;
+        if (!(__atomic_fetch_or(&reported, reason, __ATOMIC_RELAXED) & reason))
+            IOLog("CuprumGPUAccel: VRAM miss for %llu bytes, display %llu, HiDPI %llu\n", length,
+                  normal, doubled);
+        return nullptr;
+    }
+    void drain() {
+        for (auto &buffer : buffers)
+            if (auto *pages = __atomic_exchange_n(&buffer, nullptr, __ATOMIC_ACQ_REL)) {
+                pages->complete();
+                pages->release();
+            }
+    }
+};
+OSDefineMetaClassAndStructors(CuprumDisplayReserve, OSObject);
+
 class CuprumVidMemory : public IOAccelVidMemory {
     OSDeclareDefaultStructors(CuprumVidMemory);
     NM_TAHOE_FWD(CuprumVidMemory);
 
   public:
     IOBufferMemoryDescriptor *pages = nullptr;
+    CuprumDisplayReserve *reserve = nullptr;
     bool allocPhysical() override {
         if (pages)
             return true;
         const auto length = getLength();
         if (!length || length > 256ULL * 1024 * 1024)
             return false;
-        pages = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-            (length + 4095) & ~4095ULL, ~4095ULL);
-        if (!pages)
-            return false;
-        if (pages->prepare() != kIOReturnSuccess) {
-            OSSafeReleaseNULL(pages);
+        const auto bytes = (length + 4095) & ~4095ULL;
+        pages = allocateVRAM(bytes);
+        if (!pages && reserve) {
+            pages = reserve->take(length, bytes);
+            if (pages)
+                IOLog("CuprumGPUAccel: using display reserve for %llu bytes\n", length);
+        }
+        if (!pages) {
+            static bool reported = false;
+            if (!reserve && !__atomic_exchange_n(&reported, true, __ATOMIC_RELAXED))
+                IOLog("CuprumGPUAccel: contiguous VRAM unavailable for %llu bytes\n", length);
             return false;
         }
-        bzero(pages->getBytesNoCopy(), pages->getLength());
         *reinterpret_cast<uint64_t *>(reinterpret_cast<uint8_t *>(this) + 0xc8) =
             pages->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone);
         return true;
@@ -204,6 +304,7 @@ class CuprumVidMemory : public IOAccelVidMemory {
     }
     void free() override {
         deallocPhysical();
+        OSSafeReleaseNULL(reserve);
         IOAccelVidMemory::free();
     }
 };
@@ -373,6 +474,7 @@ class CuprumGPUAccel : public IOGraphicsAccelerator2 {
     OSDeclareDefaultStructors(CuprumGPUAccel);
     NM_TAHOE_FWD(CuprumGPUAccel);
     IOBufferMemoryDescriptor *stampPage = nullptr;
+    CuprumDisplayReserve *reserve = nullptr;
     IORangeAllocator *ranges[32] = {};
     IOAccelCuprumCarrier *carriers[16] = {};
     unsigned carrierCount = 0, nextCarrier = 0;
@@ -431,7 +533,14 @@ class CuprumGPUAccel : public IOGraphicsAccelerator2 {
     OSObject *new2DContext() override { return OSTypeAlloc(Cuprum2DContext); }
     OSObject *newVideoContext() override { return OSTypeAlloc(CuprumVideoContext); }
     OSObject *newSysMemory() override { return OSTypeAlloc(CuprumSysMemory); }
-    OSObject *newVidMemory() override { return OSTypeAlloc(CuprumVidMemory); }
+    OSObject *newVidMemory() override {
+        auto *memory = OSTypeAlloc(CuprumVidMemory);
+        if (memory && reserve) {
+            reserve->retain();
+            memory->reserve = reserve;
+        }
+        return memory;
+    }
     OSObject *newResource() override { return OSTypeAlloc(CuprumResource); }
     OSObject *newMemoryMap() override { return OSTypeAlloc(CuprumMemoryMap); }
 };
@@ -473,6 +582,11 @@ bool CuprumGPUAccel::start(IOService *provider) {
         return false;
     }
     bzero(stampPage->getBytesNoCopy(), 16384);
+#if NM_ERA >= 1300
+    reserve = OSTypeAlloc(CuprumDisplayReserve);
+    if (reserve && !reserve->init())
+        OSSafeReleaseNULL(reserve);
+#endif
     for (auto &allocator : ranges) {
         allocator = IORangeAllocator::withRange(1ULL << 40, 4096);
         if (!allocator || !allocator->allocateRange(0, 1 << 20))
@@ -564,6 +678,8 @@ void CuprumGPUAccel::registerDisplay(OSObject *owner, IOTimerEventSource *) {
             accel->machine->found_framebuffer(fb);
         if (accel->machine->getFramebufferCount() == 1) {
             // Initialise scanout resources before advertising Metal to WindowServer.
+            if (accel->reserve)
+                accel->reserve->fill(fb);
             accel->machine->display_mode_will_change(0);
             accel->machine->display_mode_did_change(0);
             accel->control = startDeviceControl(accel->getProvider(), fb);
@@ -716,6 +832,8 @@ void CuprumGPUAccel::tearDown() {
     OSSafeReleaseNULL(activate);
     OSSafeReleaseNULL(timeout);
     OSSafeReleaseNULL(loop);
+    if (reserve)
+        reserve->drain();
     IOLockLock(state);
     withdraw("Stopped");
     carrierCount = 0;
@@ -734,6 +852,7 @@ void CuprumGPUAccel::stop(IOService *provider) {
     IOGraphicsAccelerator2::stop(provider);
 }
 void CuprumGPUAccel::free() {
+    OSSafeReleaseNULL(reserve);
     if (stampPage)
         stampPage->complete();
     OSSafeReleaseNULL(stampPage);

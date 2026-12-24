@@ -28,7 +28,7 @@ jobs:
           mkdir dist
           bash just/project/build.sh 2>&1 | tee dist/build.log
           cd dist
-          shasum -a 256 Cuprum-*.tar.gz build.log manifest.txt imports.txt > SHA256SUMS
+          shasum -a 256 Cuprum-*.tar.gz Cuprum-*.pkg build.log manifest.txt imports.txt > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

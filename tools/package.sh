@@ -27,7 +27,8 @@ else
     mkdir "$payload"/{OpenCore,Extensions,Support}
     cp -R build/CuprumGPU.kext "$payload/OpenCore/"
     cp -R build/CuprumGPU{Accel,Framebuffer}.kext "$payload/Extensions/"
-    cp -R packaging/recovery "$kit/"
+    mkdir "$kit/recovery"
+    cp packaging/recovery/{stage.sh,finish.sh,*.plist} "$kit/recovery/"
     cp packaging/{common.sh,install.sh,status.sh,uninstall.sh,DisplayProductID-1234,sysvol.sh,cuprum-watch.sh,org.quickemu.Cuprum.watch.plist} "$kit/"
     cp docs/INSTALL.md "$kit/"
     chmod 755 "$kit"/*.sh "$kit"/recovery/*.sh
@@ -39,6 +40,7 @@ else
     fi
 fi
 
+project=$PWD
 manifest=$PWD/dist/manifest.txt
 imports=$PWD/dist/imports.txt
 archive=$PWD/dist/Cuprum-graphics-$commit.tar.gz
@@ -87,3 +89,6 @@ find . -type f -print0 | xargs -0 shasum -a 256 >"$stage/sums"
 mv "$stage/sums" SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" Cuprum-graphics
+if [[ $MACOS_MIN != 10.14 ]]; then
+    bash "$project/tools/distribution.sh" "$kit" "$project/dist/Cuprum-$commit.pkg"
+fi

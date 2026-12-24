@@ -41,7 +41,10 @@ stage_job() {
         ditto --noqtn "$KIT" "$root/kit"
         chown -R root:wheel "$root/kit"
         chmod -R go-w "$root/kit"
-        (cd "$root/kit" && shasum -a 256 -c SHA256SUMS >/dev/null)
+        # Recovery can lack shasum. The installed system checks the package kit before use.
+        if [[ $1 != first-install ]] || command -v shasum >/dev/null; then
+            (cd "$root/kit" && shasum -a 256 -c SHA256SUMS >/dev/null)
+        fi
     fi
     printf '%s\n' "$@" >"$root/next"
     install -m 644 -o root -g wheel "$KIT/recovery/$FINISH.plist" "$volume$JOBS/"

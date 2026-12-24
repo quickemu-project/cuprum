@@ -6,16 +6,41 @@ and firmware variables together. Do not use a shared OpenCore image.
 The x86_64 guest needs a virtio-gpu PCI device (`1af4:1050`) with blob
 resources, a host memory window and Venus.
 
-The ad hoc signatures need relaxed System Integrity Protection and Apple
-Mobile File Integrity across the guest. On Big Sur, Monterey and Ventura,
-`--set-security` sets `csr-active-config` to `0x203` and adds
-`amfi_get_out_of_my_way=1`. It does not write the system volume.
+The ad hoc signatures need relaxed System Integrity Protection (SIP) and Apple
+Mobile File Integrity (AMFI) across the guest. Quickemu adds
+`amfi_get_out_of_my_way=1` to the boot arguments. From Catalina to Ventura,
+it sets `csr-active-config` to `0x203`. Cuprum does not write the system volume.
 
 On Sonoma, Sequoia and Tahoe the default installation also puts a Metal
 bundle on the system volume for Safari. This sets `0xA03`, disables
-authenticated root and breaks the seal. To skip that copy, add
+authenticated root and breaks the seal. For a manual installation, you can add
 `--no-system-volume` to both installer commands. Safari then lacks that
 path to hardware WebGL.
+
+## Install before the first login
+
+For a fresh x86_64 Quickemu VM on Linux, follow the normal graphical
+macOS installation. Use Linux 6.13 or later, a Vulkan driver and QEMU
+with Venus, blob resources and host memory on `virtio-vga-gl`.
+Quickget downloads a private OpenCore disk with all four Cuprum kits.
+Quickemu selects the kit for the guest's macOS release.
+This experimental path targets Catalina through Tahoe. The first desktop
+has not been verified across these releases.
+
+Leave Setup Assistant untouched on the first boot of the installed system.
+Quickemu uses Apple's built-in guest agent to verify and run the kit.
+Wait for the automatic restart before creating an account. If installation
+stops, check `cuprum.log` in the VM directory on the host. Recovery uses the
+firmware display. Existing VMs keep their configuration.
+
+On Tahoe, CuprumMetal excludes the account helper `mbsystemadministration`
+by default because it crashed while decoding the default HEIF account picture.
+WindowServer and the desktop keep using CuprumMetal.
+
+For a separate fresh installation with `startosinstall`, first apply the SIP
+and AMFI settings above to the VM's private OpenCore configuration. Then pass
+the matching `Cuprum-<commit>.pkg` to `--installpackage`. Quickemu's graphical
+installation uses the archive instead.
 
 ## Choose and verify a kit
 
@@ -103,7 +128,8 @@ it at installation. The scripts keep OpenCore configuration
 backups beside `config.plist`. Removal does not restore the guest's original
 security policy or a sealed snapshot.
 
-If the desktop fails, use the `cuprumoff=1` boot argument. From Recovery
+If the desktop fails, add `cuprumoff=1` to the guest's OpenCore boot
+arguments. This disables the driver without restoring SIP or AMFI. From Recovery
 you can stage removal for the next startup of the installed guest:
 
 ```sh

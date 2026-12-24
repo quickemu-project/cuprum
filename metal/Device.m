@@ -66,6 +66,9 @@ static BOOL acceptsClient(io_service_t port) {
     ];
     if ([services containsObject:client])
         return ![rules containsObject:@"services-off"];
+    // On Tahoe, Metal asserts when the account helper converts the default HEIF picture.
+    if ([client isEqualToString:@"mbsystemadministration"] && CUDarwinVersion() == 25)
+        return NO;
     NSString *path = NSBundle.mainBundle.bundlePath;
     return [path containsString:@".app/"] || [path.pathExtension isEqualToString:@"app"] ||
            [path.pathExtension isEqualToString:@"appex"];
