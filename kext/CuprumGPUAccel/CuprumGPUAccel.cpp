@@ -184,7 +184,8 @@ static IOBufferMemoryDescriptor *allocateVRAM(uint64_t bytes) {
 
 class CuprumDisplayReserve : public OSObject {
     OSDeclareDefaultStructors(CuprumDisplayReserve);
-    static constexpr unsigned count = 3;
+    // Keep three buffers for each display set during account handover.
+    static constexpr unsigned count = 6;
     IOBufferMemoryDescriptor *buffers[count] = {};
     uint64_t size = 0, hiDPI = 0;
     unsigned largeCount = 0, reported = 0;
