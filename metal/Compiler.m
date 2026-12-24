@@ -319,6 +319,9 @@ static BOOL loadTranslator(void) {
               capabilities |= 2;
           setCaps(capabilities);
       }
+      // Monterey's WebContent sandbox kills the process when an atomic cache write calls fsctl.
+      if (CUDarwinVersion() == 21 && !strcmp(getprogname(), "com.apple.WebKit.WebContent"))
+          return;
       NSFileManager *fm = [NSFileManager defaultManager];
       NSURL *base = [fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
       NSString *directory = [base.path stringByAppendingPathComponent:@"Cuprum/Shaders"];
