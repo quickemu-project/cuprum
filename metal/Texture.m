@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "Texture.h"
+#include <mach/mach.h>
 #include <smmintrin.h>
 #include <signal.h>
 #include <unistd.h>
@@ -222,6 +223,18 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
 }
 
 @implementation CUBuffer
+// The app can release its memory before the GPU work runs. Map the same pages again, so that they
+// stay valid for the lifetime of the buffer.
+- (void)wrap:(void *)bytes deallocator:(void (^)(void *, NSUInteger))release {
+    external = pages = bytes;
+    releaseBytes = [release copy];
+    vm_address_t start = trunc_page((vm_address_t)bytes), alias = 0;
+    vm_size_t size = round_page((vm_address_t)bytes + _length) - start;
+    vm_prot_t current, maximum;
+    if (bytes && vm_remap(mach_task_self(), &alias, size, 0, VM_FLAGS_ANYWHERE, mach_task_self(),
+                          start, FALSE, &current, &maximum, VM_INHERIT_NONE) == KERN_SUCCESS)
+        pages = (char *)alias + ((vm_address_t)bytes - start);
+}
 - (instancetype)initStandinWithDevice:(id<MTLDevice>)device
                           bytesNoCopy:(void *)bytes
                                length:(NSUInteger)length
@@ -231,8 +244,7 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
                                            options:MTLResourceStorageModeShared];
     if (self) {
         self.length = length;
-        external = bytes;
-        releaseBytes = [release copy];
+        [self wrap:bytes deallocator:release];
         if (bytes)
             memcpy(mapped, bytes, length);
         else
@@ -250,7 +262,7 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
 }
 - (void)didModifyRange:(NSRange)range {
     if (external && fits(self.length, range.location, range.length))
-        memcpy(mapped + range.location, external + range.location, range.length);
+        memcpy(mapped + range.location, pages + range.location, range.length);
 }
 - (void)addDebugMarker:(NSString *)name range:(NSRange)range {
 }
@@ -258,12 +270,12 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
 }
 - (BOOL)prepare:(VkCommandBuffer)cmd {
     if (external)
-        memcpy(mapped, external, self.length);
+        memcpy(mapped, pages, self.length);
     return YES;
 }
 - (BOOL)finishWrite {
     if (external)
-        memcpy(external, mapped, self.length);
+        memcpy(pages, mapped, self.length);
     return YES;
 }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d
@@ -306,6 +318,10 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
         vkDestroyBuffer(gpu->vk, buffer, NULL);
     if (memory && !allocation)
         vkFreeMemory(gpu->vk, memory, NULL);
+    if (pages != external) {
+        vm_address_t start = trunc_page((vm_address_t)pages);
+        vm_deallocate(mach_task_self(), start, round_page((vm_address_t)pages + _length) - start);
+    }
     if (releaseBytes)
         releaseBytes(external, _length);
 }
@@ -1078,10 +1094,8 @@ static BOOL cube(MTLTextureType type) {
     if (!bytes)
         return nil;
     CUBuffer *b = [self newBuffer:length options:resourceOptions dedicated:NO];
-    if (b) {
-        b->external = bytes;
-        b->releaseBytes = [release copy];
-    }
+    if (b)
+        [b wrap:bytes deallocator:release];
     return b;
 }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d {

@@ -35,10 +35,11 @@ VkImageAspectFlags CUAspect(MTLPixelFormat format);
     VkDeviceMemory memory;
     BOOL uncached;
     id allocation;
-    void *mapped, *external;
+    void *mapped, *external, *pages;
     void (^releaseBytes)(void *, NSUInteger);
 }
 @property NSUInteger length;
+- (void)wrap:(void *)bytes deallocator:(void (^)(void *, NSUInteger))release;
 - (uint64_t)gpuAddress;
 @end
 
