@@ -503,6 +503,12 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
     uint32_t *words = blob.mutableBytes;
     size_t count = blob.length / 4;
     NSMutableIndexSet *used = [NSMutableIndexSet indexSet];
+    // Mesa's Gen9 compiler fuses 16-bit additions into 32-wide multiply-adds, which write the
+    // wrong pixels inside a branch. NoContraction keeps the multiplication and addition separate.
+    BOOL separate = device->properties.vendorID == 0x8086;
+    NSMutableIndexSet *half = [NSMutableIndexSet indexSet];
+    NSMutableData *exact = [NSMutableData data];
+    size_t annotations = 0;
     BOOL fetch = NO;
     for (size_t i = 5; i < count;) {
         uint32_t width = words[i] >> 16, op = words[i] & 65535;
@@ -510,6 +516,16 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
             return nil;
         if (op == FC_OpEntryPoint && width >= 3)
             _evaluatesPatches = words[i + 1] == 2;
+        if (op == FC_OpDecorate && !annotations)
+            annotations = i;
+        if ((op == FC_OpTypeFloat && width >= 3 && words[i + 2] == 16) ||
+            (op == FC_OpTypeVector && width >= 4 && [half containsIndex:words[i + 2]]))
+            [half addIndex:words[i + 1]];
+        // OpFAdd, OpFSub and OpDot
+        if (separate && (op == 129 || op == 131 || op == 148) && width >= 5 &&
+            [half containsIndex:words[i + 1]])
+            [exact appendBytes:(uint32_t[]){3u << 16 | FC_OpDecorate, words[i + 2], 42}
+                        length:12]; // NoContraction
         if (op == FC_OpDecorate && width >= 4) {
             switch (words[i + 2]) {
             case 33:
@@ -527,6 +543,13 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
             }
         }
         i += width;
+    }
+    if (annotations && exact.length) {
+        [blob replaceBytesInRange:NSMakeRange(annotations * 4, 0)
+                        withBytes:exact.bytes
+                           length:exact.length];
+        words = blob.mutableBytes;
+        count = blob.length / 4;
     }
     if (fetch) {
         uint32_t *converted = nvmtl_spirv_fetch_to_texture(words, count, &count);
