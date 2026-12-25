@@ -1036,6 +1036,14 @@ static NSRange bitcodeRange(NSData *data, NSUInteger offset, NSUInteger end) {
     return [self function:name constants:values error:error];
 }
 
+// VectorKit sends this private variant. The pipeline library is only a cache of compiled shaders.
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name
+                        constantValues:(MTLFunctionConstantValues *)values
+                       pipelineLibrary:(id)library
+                                 error:(NSError **)error {
+    return [self newFunctionWithName:name constantValues:values error:error];
+}
+
 - (void)newFunctionWithName:(NSString *)name
              constantValues:(MTLFunctionConstantValues *)values
           completionHandler:(void (^)(id<MTLFunction>, NSError *))handler {
