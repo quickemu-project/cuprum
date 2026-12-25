@@ -504,9 +504,11 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
     uint32_t *words = blob.mutableBytes;
     size_t count = blob.length / 4;
     NSMutableIndexSet *used = [NSMutableIndexSet indexSet];
-    // Mesa's Gen9 compiler fuses 16-bit additions into 32-wide multiply-adds, which write the
-    // wrong pixels inside a branch. NoContraction keeps the multiplication and addition separate.
+    // Mesa's Gen9 compiler makes 32-wide 16-bit multiply-adds write the wrong pixels inside a
+    // branch. Split Fma and FMix, then keep every multiplication and addition separate with
+    // NoContraction.
     BOOL separate = device->properties.vendorID == 0x8086;
+    uint32_t glsl = 0;
     NSMutableIndexSet *half = [NSMutableIndexSet indexSet];
     NSMutableData *exact = [NSMutableData data];
     size_t annotations = 0;
@@ -522,6 +524,27 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
         if ((op == FC_OpTypeFloat && width >= 3 && words[i + 2] == 16) ||
             (op == FC_OpTypeVector && width >= 4 && [half containsIndex:words[i + 2]]))
             [half addIndex:words[i + 1]];
+        if (op == 11 && width >= 6 && !memcmp(&words[i + 2], "GLSL.std.450", 13))
+            glsl = words[i + 1]; // OpExtInstImport
+        if (separate && op == 12 && width == 8 && words[i + 3] == glsl &&
+            (words[i + 4] == 46 || words[i + 4] == 50) && [half containsIndex:words[i + 1]]) {
+            uint32_t type = words[i + 1], result = words[i + 2], next = words[3];
+            uint32_t x = words[i + 5], y = words[i + 6], z = words[i + 7];
+            // FMix is x + (y - x) * z. Fma is x * y + z.
+            uint32_t mix[] = {5u << 16 | 131, type, next,     y,    x,
+                              5u << 16 | 133, type, next + 1, next, z,
+                              5u << 16 | 129, type, result,   x,    next + 1};
+            uint32_t fma[] = {5u << 16 | 133, type, next,   x,    y,
+                              5u << 16 | 129, type, result, next, z};
+            BOOL mixes = words[i + 4] == 46;
+            words[3] += mixes ? 2 : 1;
+            [blob replaceBytesInRange:NSMakeRange(i * 4, 32)
+                            withBytes:mixes ? mix : fma
+                               length:mixes ? sizeof(mix) : sizeof(fma)];
+            words = blob.mutableBytes;
+            count = blob.length / 4;
+            continue;
+        }
         // OpFAdd, OpFSub and OpDot
         if (separate && (op == 129 || op == 131 || op == 148) && width >= 5 &&
             [half containsIndex:words[i + 1]])
