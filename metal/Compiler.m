@@ -7,7 +7,9 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <ctype.h>
 #import <dlfcn.h>
+#import <fcntl.h>
 #import <os/log.h>
+#import <sys/stat.h>
 
 id CUShaderError(NSError **error, NSString *message) {
     message = message ?: @"Shader translation failed";
@@ -288,6 +290,12 @@ static NSString *cacheDirectory;
 static void *translator;
 static uint32_t capabilities;
 
+// The sandbox lets access() succeed on a folder that it does not let the process open.
+static BOOL canRead(NSString *directory) {
+    int file = directory ? open(directory.fileSystemRepresentation, O_RDONLY | O_CLOEXEC) : -1;
+    return file >= 0 && !close(file);
+}
+
 static BOOL loadTranslator(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -327,12 +335,23 @@ static BOOL loadTranslator(void) {
       NSFileManager *fm = [NSFileManager defaultManager];
       NSURL *base = [fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
       NSString *directory = [base.path stringByAppendingPathComponent:@"Cuprum/Shaders"];
-      if (directory && [fm createDirectoryAtPath:directory
-                           withIntermediateDirectories:YES
-                                            attributes:@{
-                                                NSFilePosixPermissions : @0700
-                                            }
-                                                 error:NULL])
+      if (directory)
+          [fm createDirectoryAtPath:directory
+              withIntermediateDirectories:YES
+                               attributes:@{
+                                   NSFilePosixPermissions : @0700
+                               }
+                                    error:NULL];
+      char own[PATH_MAX];
+      if (!canRead(directory) && confstr(_CS_DARWIN_USER_CACHE_DIR, own, sizeof(own))) {
+          // WebContent may use only its own cache folder. Its sandbox denies the mkdirat call that
+          // NSFileManager makes.
+          NSString *parent = [@(own) stringByAppendingPathComponent:@"Cuprum"];
+          directory = [parent stringByAppendingPathComponent:@"Shaders"];
+          mkdir(parent.fileSystemRepresentation, 0700);
+          mkdir(directory.fileSystemRepresentation, 0700);
+      }
+      if (canRead(directory))
           cacheDirectory = directory;
     });
     return translate && reflect && linkExterns && releaseResult && setLengths && setSamples &&
@@ -859,7 +878,13 @@ CUShader *CUCompile(CUFunction *function, NSUInteger samples, const uint32_t *le
                                                          format:NSPropertyListBinaryFormat_v1_0
                                                         options:0
                                                           error:NULL];
-          [file writeToFile:path options:NSDataWritingAtomic error:NULL];
+          // An atomic write needs calls that WebContent denies. A partial file fails its checksum.
+          int out =
+              open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+          if (out < 0)
+              return;
+          write(out, file.bytes, file.length);
+          close(out);
         });
     }
     return shader;
