@@ -878,7 +878,7 @@ CUShader *CUCompile(CUFunction *function, NSUInteger samples, const uint32_t *le
                                                          format:NSPropertyListBinaryFormat_v1_0
                                                         options:0
                                                           error:NULL];
-          // An atomic write needs calls that WebContent denies. A partial file fails its checksum.
+          // The WebContent sandbox allows open and write. A partial file fails its checksum.
           int out =
               open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
           if (out < 0)
