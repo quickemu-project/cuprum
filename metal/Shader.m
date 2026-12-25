@@ -657,6 +657,8 @@ id CUComputeReflection(id function) {
             else {
                 element = [CUReflectedType new];
                 element.dataType = metalType(airValue(node, @"arg_type_name"));
+                // SceneKit writes a plain value only when Metal reports the type of that value.
+                arg.bufferDataType = element.dataType ?: MTLDataTypePointer;
             }
             if (!arg.bufferDataSize)
                 arg.bufferDataSize = [airValue(node, @"buffer_size") integerValue];
