@@ -10,11 +10,12 @@
 #import <os/log.h>
 
 id CUShaderError(NSError **error, NSString *message) {
+    message = message ?: @"Shader translation failed";
+    os_log_error(OS_LOG_DEFAULT, "CuprumMetal: %{public}@", message);
     if (error)
-        *error = [NSError
-            errorWithDomain:MTLLibraryErrorDomain
-                       code:MTLLibraryErrorCompileFailure
-                   userInfo:@{NSLocalizedDescriptionKey : message ?: @"Shader translation failed"}];
+        *error = [NSError errorWithDomain:MTLLibraryErrorDomain
+                                     code:MTLLibraryErrorCompileFailure
+                                 userInfo:@{NSLocalizedDescriptionKey : message}];
     return nil;
 }
 
