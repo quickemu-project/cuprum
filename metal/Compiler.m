@@ -744,7 +744,9 @@ CUShader *CUCompile(CUFunction *function, NSUInteger samples, const uint32_t *le
     BOOL miss = !code;
     if (miss) {
         if (!setLayout(layout.bytes, (uint32_t)(layout.length / 4)))
-            return CUShaderError(error, @"Unsupported kernel stage input");
+            return CUShaderError(
+                error,
+                [NSString stringWithFormat:@"%@: unsupported kernel stage input", function.name]);
         setSamples((uint32_t)samples);
         setLengths(memory.bytes, (uint32_t)(memory.length / 4));
         NSUInteger n = keys.count;

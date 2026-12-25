@@ -1,0 +1,75 @@
+SPDX-License-Identifier: LGPL-3.0-or-later
+Cuprum, 2026-12-25. Read signed 10-10-10-2 normals, which SceneKit uses for Memoji.
+
+--- a/translator/translator/src/passes/mod.rs
++++ b/translator/translator/src/passes/mod.rs
+@@ -42,12 +42,14 @@
+     Half3,
+     Half4,
+     UChar4Normalized,
++    Int1010102Normalized,
+ }
+
+ impl StageInFormat {
+     pub fn bytes(self) -> u32 {
+         match self {
+-            Self::Float | Self::Int | Self::UInt | Self::Half2 | Self::UChar4Normalized => 4,
++            Self::Float | Self::Int | Self::UInt | Self::Half2 | Self::UChar4Normalized
++            | Self::Int1010102Normalized => 4,
+             Self::Half3 => 6,
+             Self::Float2 | Self::Int2 | Self::UInt2 | Self::Half4 => 8,
+             Self::Float3 | Self::Int3 | Self::UInt3 => 12,
+--- a/translator/translator/src/passes/resources/collapse.rs
++++ b/translator/translator/src/passes/resources/collapse.rs
+@@ -2551,6 +2551,26 @@
+                 components.push(emit(ctx, loads, Op::CompositeExtract, float_ty, vec![Operand::IdRef(quad), Operand::LiteralBit32(lane)]));
+             }
+         }
++        F::Int1010102Normalized => {
++            let sint_ty = ctx.ty_sint();
++            let ext = ctx.glsl();
++            let word = emit(ctx, loads, Op::Bitcast, sint_ty, vec![Operand::IdRef(words[0])]);
++            let minimum = ctx.const_float(-1.0);
++            for (offset, bits, scale) in [(0, 10, 511.0), (10, 10, 511.0), (20, 10, 511.0), (30, 2, 1.0)] {
++                let (offset, bits, scale) = (ctx.const_uint(offset), ctx.const_uint(bits), ctx.const_float(scale));
++                let field = emit(ctx, loads, Op::BitFieldSExtract, sint_ty, vec![
++                    Operand::IdRef(word), Operand::IdRef(offset), Operand::IdRef(bits),
++                ]);
++                let value = emit(ctx, loads, Op::ConvertSToF, float_ty, vec![Operand::IdRef(field)]);
++                let value = emit(ctx, loads, Op::FDiv, float_ty, vec![Operand::IdRef(value), Operand::IdRef(scale)]);
++                components.push(emit(ctx, loads, Op::ExtInst, float_ty, vec![
++                    Operand::IdRef(ext),
++                    Operand::LiteralExtInstInteger(GLSLstd450::FMax as u32),
++                    Operand::IdRef(value),
++                    Operand::IdRef(minimum),
++                ]));
++            }
++        }
+     }
+     let wanted = lanes.unwrap_or(1) as usize;
+     while components.len() < wanted {
+--- a/translator/translator/tests/kernel_stage_in_layout.rs
++++ b/translator/translator/tests/kernel_stage_in_layout.rs
+@@ -80,3 +80,12 @@
+     let asm = disassemble(&spv).unwrap();
+     assert!(asm.matches("OpTypeRuntimeArray").count() >= 4, "one array per member and the output as before:\n{asm}");
+ }
++
++#[test]
++fn a_packed_10_bit_normal_is_unpacked_as_signed_normalized() {
++    let mut s = layout(24, [0, 12, 16]);
++    s.attributes[1].as_mut().unwrap().format = StageInFormat::Int1010102Normalized;
++    let spv = translate(s).unwrap_or_else(|e| panic!("{e}"));
++    assert_eq!(disassemble(&spv).unwrap().matches("OpBitFieldSExtract").count(), 4);
++    spirv_val(&spv);
++}
+--- a/translator/wrapper/src/lib.rs
++++ b/translator/wrapper/src/lib.rs
+@@ -75,6 +75,7 @@
+             28 => F::Float, 29 => F::Float2, 30 => F::Float3, 31 => F::Float4,
+             32 => F::Int, 33 => F::Int2, 34 => F::Int3, 35 => F::Int4,
+             36 => F::UInt, 37 => F::UInt2, 38 => F::UInt3, 39 => F::UInt4,
++            40 => F::Int1010102Normalized,
+             _ => return 0,
+         };
+         out.attributes[i] = Some(StageInAttribute { attribute, buffer_index, offset, format });
