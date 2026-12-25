@@ -583,7 +583,7 @@ bool CuprumGPUAccel::start(IOService *provider) {
         return false;
     }
     bzero(stampPage->getBytesNoCopy(), 16384);
-#if NM_ERA >= 1300
+#if NM_ERA >= 1100
     reserve = OSTypeAlloc(CuprumDisplayReserve);
     if (reserve && !reserve->init())
         OSSafeReleaseNULL(reserve);
