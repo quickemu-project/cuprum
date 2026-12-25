@@ -173,4 +173,6 @@ done
 rebuild_cache install
 trap 'cleanup "$?"' EXIT
 install -m 644 -o root -g wheel "$KIT/COMMIT" "$STATE/"
+# A panic during the restart must not lose the new kernel collection.
+sync
 echo 'Cuprum installed. Restart to load the driver.'
