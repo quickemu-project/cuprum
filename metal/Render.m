@@ -413,11 +413,9 @@ typedef struct {
     if (descriptor.fragmentFunction && !fragment)
         return nil;
     if (@available(macOS 12.0, *)) {
-        if ([descriptor respondsToSelector:@selector(vertexLinkedFunctions)] &&
-            descriptor.vertexLinkedFunctions.functions.count)
+        if ([descriptor respondsToSelector:@selector(vertexLinkedFunctions)])
             vertex = CULinkFunction(vertex, descriptor.vertexLinkedFunctions, error);
-        if (fragment && [descriptor respondsToSelector:@selector(fragmentLinkedFunctions)] &&
-            descriptor.fragmentLinkedFunctions.functions.count)
+        if (fragment && [descriptor respondsToSelector:@selector(fragmentLinkedFunctions)])
             fragment = CULinkFunction(fragment, descriptor.fragmentLinkedFunctions, error);
     }
     if (!vertex || (descriptor.fragmentFunction && !fragment))
