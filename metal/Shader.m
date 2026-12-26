@@ -721,10 +721,14 @@ CUFunction *CUGetFunction(id function, NSError **error) {
 }
 
 CUFunction *CULinkFunction(CUFunction *function, MTLLinkedFunctions *linked, NSError **error) {
-    if (!linked.functions.count || !function)
+    // Apple's RenderBox links its icon effects as private functions.
+    NSArray *functions = linked.functions ?: @[];
+    if (@available(macOS 12.0, *))
+        functions = [functions arrayByAddingObjectsFromArray:linked.privateFunctions ?: @[]];
+    if (!functions.count || !function)
         return function;
     NSMutableArray *modules = [NSMutableArray array];
-    for (id f in linked.functions) {
+    for (id f in functions) {
         CUFunction *other = CUGetFunction(f, error);
         if (!other)
             return nil;
@@ -759,6 +763,18 @@ static NSRange bitcodeRange(NSData *data, NSUInteger offset, NSUInteger end) {
     if (start < 20 || !length || start + length > end - offset)
         return NSMakeRange(0, 0);
     return NSMakeRange(offset, start + length);
+}
+
+static NSString *renameGlobal(NSString *source, NSString *from, NSString *to) {
+    NSString *old = [NSRegularExpression escapedPatternForString:from];
+    NSString *pattern = [NSString stringWithFormat:@"@(?:\"%@\"|%@(?![\\w.$-]))", old, old];
+    BOOL plain = [to rangeOfString:@"^[\\w.$-]+$" options:NSRegularExpressionSearch].length;
+    NSString *global = [NSString stringWithFormat:plain ? @"@%@" : @"@\"%@\"", to];
+    return [source
+        stringByReplacingOccurrencesOfString:pattern
+                                  withString:[NSRegularExpression escapedTemplateForString:global]
+                                     options:NSRegularExpressionSearch
+                                       range:NSMakeRange(0, source.length)];
 }
 
 @implementation CULibrary {
@@ -1059,8 +1075,13 @@ static NSRange bitcodeRange(NSData *data, NSUInteger offset, NSUInteger end) {
     CUFunction *fn = (CUFunction *)[self newFunctionWithName:descriptor.name
                                               constantValues:descriptor.constantValues
                                                        error:error];
-    if (descriptor.specializedName)
-        fn.name = descriptor.specializedName;
+    NSString *name = descriptor.specializedName;
+    if (name) {
+        // A linked function is found by the name that its code defines.
+        if (fn.functionType == MTLFunctionTypeVisible)
+            fn.source = renameGlobal(fn.source, fn.name, name);
+        fn.name = name;
+    }
     fn.options = descriptor.options;
     return fn;
 }

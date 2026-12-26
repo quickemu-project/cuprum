@@ -462,8 +462,7 @@
     if (!state->function)
         return nil;
     if (@available(macOS 11.0, *)) {
-        if ([descriptor respondsToSelector:@selector(linkedFunctions)] &&
-            descriptor.linkedFunctions.functions.count) {
+        if ([descriptor respondsToSelector:@selector(linkedFunctions)]) {
             state->function = CULinkFunction(state->function, descriptor.linkedFunctions, error);
             if (!state->function)
                 return nil;
