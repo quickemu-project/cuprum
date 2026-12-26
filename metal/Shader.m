@@ -3,6 +3,7 @@
 // https://github.com/nullmoth/nvidia-macos-driver/tree/9b26f2568be635f99f492371d9d409112d43a1a7/plugin
 // Copyright (c) 2026 NullMoth Systems and contributors.
 #import "Shader.h"
+#import "Texture.h"
 #import <objc/runtime.h>
 #import <CommonCrypto/CommonDigest.h>
 
@@ -403,6 +404,115 @@ static CUReflectedType *reflectStruct(NSString *key, NSDictionary *nodes, NSMuta
     return structure;
 }
 
+static NSDictionary *airParameters(NSDictionary *nodes, NSString *stage) {
+    NSMutableDictionary *parameters = [NSMutableDictionary dictionary];
+    NSString *roots = nodes[[@"!air." stringByAppendingString:stage]];
+    for (NSString *root in [roots componentsSeparatedByString:@", "]) {
+        NSArray *signature = [nodes[root] componentsSeparatedByString:@", "];
+        if (signature.count < 3)
+            continue;
+        for (NSString *ref in [nodes[signature[2]] componentsSeparatedByString:@", "]) {
+            NSString *node = nodes[ref], *slot = airValue(node, @"location_index");
+            if (!slot)
+                continue;
+            NSString *kind = nil;
+            if ([node containsString:@"!\"air.texture\""])
+                kind = @"texture";
+            if ([node containsString:@"!\"air.sampler\""])
+                kind = @"sampler";
+            if ([node containsString:@"!\"air.buffer\""] ||
+                [node containsString:@"!\"air.indirect_buffer\""])
+                kind = @"buffer";
+            if (kind)
+                parameters[[kind stringByAppendingString:slot]] = node;
+        }
+    }
+    return parameters;
+}
+
+static void reflectBuffer(CUBindingInfo *arg, NSString *node, NSDictionary *nodes,
+                          NSMutableDictionary *seen) {
+    CUReflectedType *element = reflectStruct(airValue(node, @"struct_type_info"), nodes, seen, 0);
+    arg.bufferStructType = element;
+    if (element)
+        arg.bufferDataType = MTLDataTypeStruct;
+    else {
+        element = [CUReflectedType new];
+        element.dataType = metalType(airValue(node, @"arg_type_name"));
+        // SceneKit writes a plain value only when Metal reports the type of that value.
+        arg.bufferDataType = element.dataType ?: MTLDataTypePointer;
+    }
+    if (!arg.bufferDataSize)
+        arg.bufferDataSize = [airValue(node, @"buffer_size") integerValue];
+    arg.bufferPointerType = pointerType(element, node, arg.bufferDataSize);
+    if (!arg.bufferDataSize)
+        arg.bufferDataSize = arg.bufferPointerType.dataSize;
+}
+
+// AIR numbers fields relative to their containing structure. Metal takes the flattened ID.
+// https://developer.apple.com/documentation/metal/mtlargumentencoder
+static NSUInteger fieldOffset(CUReflectedType *structure, NSUInteger index, BOOL texture) {
+    for (CUReflectedType *field in structure.members) {
+        if (index < field.argumentIndex)
+            continue;
+        if (field.members) {
+            NSUInteger child = fieldOffset(field, index - field.argumentIndex, texture);
+            if (child < NSNotFound - field.offset)
+                return field.offset + child;
+        } else if (index == field.argumentIndex &&
+                   (field.dataType == MTLDataTypeTexture) == texture)
+            return field.offset;
+    }
+    return NSNotFound;
+}
+
+@interface CUArgumentEncoder : NSObject <MTLArgumentEncoder>
+@property(copy) NSString *label;
+@property id<MTLDevice> device;
+@property CUBindingInfo *binding;
+@end
+
+@implementation CUArgumentEncoder {
+    CUBuffer *buffer;
+    NSUInteger base;
+}
+- (NSUInteger)encodedLength {
+    return _binding.bufferDataSize;
+}
+- (NSUInteger)alignment {
+    return _binding.bufferAlignment;
+}
+- (void)setArgumentBuffer:(id<MTLBuffer>)target offset:(NSUInteger)offset {
+    buffer = [target isKindOfClass:CUBuffer.class] && target.device == _device &&
+                     offset <= target.length && self.encodedLength <= target.length - offset
+                 ? (CUBuffer *)target
+                 : nil;
+    base = offset;
+}
+- (void)setArgumentBuffer:(id<MTLBuffer>)target
+              startOffset:(NSUInteger)offset
+             arrayElement:(NSUInteger)element {
+    if (element > (NSUIntegerMax - offset) / self.encodedLength)
+        target = nil;
+    [self setArgumentBuffer:target offset:offset + element * self.encodedLength];
+}
+- (void *)constantDataAtIndex:(NSUInteger)index {
+    NSUInteger offset = fieldOffset(_binding.bufferStructType, index, NO);
+    if (!buffer.contents || offset >= self.encodedLength)
+        return NULL;
+    return (uint8_t *)buffer.contents + base + offset;
+}
+- (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+    NSUInteger offset = fieldOffset(_binding.bufferStructType, index, YES);
+    if (offset < self.encodedLength && sizeof(uint64_t) <= self.encodedLength - offset)
+        [buffer setArgumentTexture:(CUTexture *)texture atOffset:base + offset];
+}
+- (void)setTextures:(const id<MTLTexture>[])textures withRange:(NSRange)range {
+    for (NSUInteger i = 0; i < range.length; i++)
+        [self setTexture:textures[i] atIndex:range.location + i];
+}
+@end
+
 @interface CUReflection : NSObject
 @property NSArray *vertexArguments, *fragmentArguments, *arguments;
 @property NSData *vertexPluginReturnData, *fragmentPluginReturnData;
@@ -515,11 +625,31 @@ id CUComputeReflection(id function) {
     return self.nativeFunction.functionConstantsDictionary ?: @{};
 }
 - (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)index {
-    return [self.nativeFunction newArgumentEncoderWithBufferIndex:index];
+    return [self newArgumentEncoderWithBufferIndex:index reflection:NULL];
 }
 - (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)index
                                                  reflection:(MTLAutoreleasedArgument *)reflection {
-    return [self.nativeFunction newArgumentEncoderWithBufferIndex:index reflection:reflection];
+    // The native function has no driver reflection for a translated pipeline. Clients can
+    // request an encoder before pipeline creation, so read the layout from the AIR signature.
+    NSDictionary *nodes = airNodes(_source);
+    NSString *node = airParameters(nodes, _stage)[[NSString stringWithFormat:@"buffer%lu", index]];
+    if (![node containsString:@"!\"air.indirect_buffer\""])
+        return [self.nativeFunction newArgumentEncoderWithBufferIndex:index reflection:reflection];
+    CUBindingInfo *arg = [CUBindingInfo new];
+    arg.type = MTLBindingTypeBuffer;
+    arg.name = airValue(node, @"arg_name");
+    arg.index = index;
+    arg.arrayLength = 1;
+    arg.access = airAccess(node);
+    reflectBuffer(arg, node, nodes, [NSMutableDictionary dictionary]);
+    if (!arg.bufferDataSize || !arg.bufferStructType.members.count)
+        return nil;
+    if (reflection)
+        *reflection = (MTLArgument *)arg;
+    CUArgumentEncoder *encoder = [CUArgumentEncoder new];
+    encoder.device = _device;
+    encoder.binding = arg;
+    return encoder;
 }
 - (void)readKernelSignature {
     @synchronized(self) {
@@ -575,28 +705,7 @@ id CUComputeReflection(id function) {
         return @[];
     NSMutableArray *arguments = [NSMutableArray array];
     NSDictionary *nodes = airNodes(_source);
-    NSMutableDictionary *parameters = [NSMutableDictionary dictionary];
-    NSString *roots = nodes[[@"!air." stringByAppendingString:_stage]];
-    for (NSString *root in [roots componentsSeparatedByString:@", "]) {
-        NSArray *signature = [nodes[root] componentsSeparatedByString:@", "];
-        if (signature.count < 3)
-            continue;
-        for (NSString *ref in [nodes[signature[2]] componentsSeparatedByString:@", "]) {
-            NSString *node = nodes[ref], *slot = airValue(node, @"location_index");
-            if (!slot)
-                continue;
-            NSString *kind = nil;
-            if ([node containsString:@"!\"air.texture\""])
-                kind = @"texture";
-            if ([node containsString:@"!\"air.sampler\""])
-                kind = @"sampler";
-            if ([node containsString:@"!\"air.buffer\""] ||
-                [node containsString:@"!\"air.indirect_buffer\""])
-                kind = @"buffer";
-            if (kind)
-                parameters[[kind stringByAppendingString:slot]] = node;
-        }
-    }
+    NSDictionary *parameters = airParameters(nodes, _stage);
     // Vulkan expands embedded resources into extra descriptors. Metal reflects the enclosing
     // argument buffer once, even if no direct load from that buffer survived translation.
     NSMutableIndexSet *embedded = [NSMutableIndexSet indexSet],
@@ -648,24 +757,8 @@ id CUComputeReflection(id function) {
         arg.access = b.writable ? MTLBindingAccessReadWrite : MTLBindingAccessReadOnly;
         if (node)
             arg.access = airAccess(node);
-        if (arg.type == MTLBindingTypeBuffer && node) {
-            CUReflectedType *element =
-                reflectStruct(airValue(node, @"struct_type_info"), nodes, seen, 0);
-            arg.bufferStructType = element;
-            if (element)
-                arg.bufferDataType = MTLDataTypeStruct;
-            else {
-                element = [CUReflectedType new];
-                element.dataType = metalType(airValue(node, @"arg_type_name"));
-                // SceneKit writes a plain value only when Metal reports the type of that value.
-                arg.bufferDataType = element.dataType ?: MTLDataTypePointer;
-            }
-            if (!arg.bufferDataSize)
-                arg.bufferDataSize = [airValue(node, @"buffer_size") integerValue];
-            arg.bufferPointerType = pointerType(element, node, arg.bufferDataSize);
-            if (!arg.bufferDataSize)
-                arg.bufferDataSize = arg.bufferPointerType.dataSize;
-        }
+        if (arg.type == MTLBindingTypeBuffer && node)
+            reflectBuffer(arg, node, nodes, seen);
         [arguments addObject:arg];
     }
     return arguments;

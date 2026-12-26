@@ -41,6 +41,8 @@ VkImageAspectFlags CUAspect(MTLPixelFormat format);
 @property NSUInteger length;
 - (void)wrap:(void *)bytes deallocator:(void (^)(void *, NSUInteger))release;
 - (uint64_t)gpuAddress;
+- (void)setArgumentTexture:(CUTexture *)texture atOffset:(NSUInteger)offset;
+- (CUTexture *)argumentTextureAtOffset:(NSUInteger)offset;
 @end
 
 @interface CUBuffer (Small)

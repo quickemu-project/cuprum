@@ -3,11 +3,12 @@
 
 typedef struct {
     uint32_t set, binding, index, count, size;
+    uint32_t bufferIndex, fieldOffset;
     VkDescriptorType type;
     VkSampler sampler;
     MTLTextureType textureType;
     MTLDataType component;
-    BOOL writable, fetch;
+    BOOL writable, fetch, embedded;
 } CUBinding;
 
 @interface CUShader : NSObject {
