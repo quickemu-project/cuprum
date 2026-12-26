@@ -376,6 +376,7 @@ void CuprumGPUFramebuffer::preferHiDPI() {
     edid = copy;
     // Keep the startup mode and the default flag in step with the first EDID timing.
     preferred = i + 1;
+    setProperty("CuprumGPUDoubledMode", kOSBooleanTrue);
 }
 
 IOReturn CuprumGPUFramebuffer::getDDCBlock(IOIndex index, UInt32 n, IOSelect type, IOOptionBits,

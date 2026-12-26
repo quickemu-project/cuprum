@@ -205,17 +205,12 @@ class CuprumDisplayReserve : public OSObject {
         if (!stride || stride > 3840 * 4 || !pixels.activeHeight || pixels.activeHeight > 2400)
             return;
         uint64_t bytes = (stride * pixels.activeHeight + 4095) & ~4095ULL;
-        // When the framebuffer promotes the doubled mode, keep the host mode
-        // eligible for the same reserve during login and mode changes.
-        uint32_t width = 0, height = 0;
-        auto *nub = fb->getProvider();
-        if (nub &&
-            !nub->callPlatformFunction("cuprum.preferredSize", false, &width, &height, nullptr,
-                                       nullptr) &&
-            pixels.activeWidth == 2ULL * width && pixels.activeHeight == 2ULL * height) {
+        // The base mode can be a fallback when the host reports no size.
+        // Keep it eligible for the same reserve as the doubled startup mode.
+        if (fb->getProperty("CuprumGPUDoubledMode") == kOSBooleanTrue) {
             hiDPI = bytes;
-            const uint64_t pitch = (4ULL * width + 255) & ~255ULL;
-            bytes = (pitch * height + 4095) & ~4095ULL;
+            const uint64_t pitch = (pixels.bytesPerRow / 2 + 255) & ~255ULL;
+            bytes = (pitch * (pixels.activeHeight / 2) + 4095) & ~4095ULL;
         }
         uint64_t capacity = hiDPI ? hiDPI : bytes;
         for (auto &buffer : buffers) {
