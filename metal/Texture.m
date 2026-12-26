@@ -303,6 +303,12 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
 - (id<MTLTexture>)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
                                          offset:(NSUInteger)offset
                                     bytesPerRow:(NSUInteger)stride {
+    // Catalina passes the mip count of the whole texture for a single backed tile.
+    // The offset and row pitch describe only the base level of this view.
+    if (descriptor.textureType == MTLTextureType2D && descriptor.mipmapLevelCount > 1) {
+        descriptor = [descriptor copy];
+        descriptor.mipmapLevelCount = 1;
+    }
     return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:stride];
 }
 - (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
