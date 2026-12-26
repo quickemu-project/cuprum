@@ -504,10 +504,13 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
     uint32_t *words = blob.mutableBytes;
     size_t count = blob.length / 4;
     NSMutableIndexSet *used = [NSMutableIndexSet indexSet];
-    // Mesa's Gen9 compiler fuses 16-bit additions into 32-wide multiply-adds, which write the
-    // wrong pixels inside a branch. NoContraction keeps the multiplication and addition separate.
+    // Mesa's Gen9 compiler makes 32-wide 16-bit multiply-adds, which write the wrong pixels inside
+    // a branch and hang the GPU when they set a flag. Split Fma, FMix and OpDot, then keep every
+    // multiplication and addition separate with NoContraction.
     BOOL separate = device->properties.vendorID == 0x8086;
+    uint32_t glsl = 0;
     NSMutableIndexSet *half = [NSMutableIndexSet indexSet];
+    NSMutableDictionary<NSNumber *, NSNumber *> *vectors = [NSMutableDictionary dictionary];
     NSMutableData *exact = [NSMutableData data];
     size_t annotations = 0;
     BOOL fetch = NO;
@@ -522,9 +525,59 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
         if ((op == FC_OpTypeFloat && width >= 3 && words[i + 2] == 16) ||
             (op == FC_OpTypeVector && width >= 4 && [half containsIndex:words[i + 2]]))
             [half addIndex:words[i + 1]];
-        // OpFAdd, OpFSub and OpDot
-        if (separate && (op == 129 || op == 131 || op == 148) && width >= 5 &&
-            [half containsIndex:words[i + 1]])
+        // Map each 16-bit vector type to its component count, and each value to its vector type.
+        if (separate && width >= 3 && [half containsIndex:words[i + 1]]) {
+            if (op == FC_OpTypeVector)
+                vectors[@(words[i + 1])] = @(words[i + 3]);
+            else if (vectors[@(words[i + 1])])
+                vectors[@(words[i + 2])] = @(words[i + 1]);
+        }
+        if (op == 11 && width >= 6 && !memcmp(&words[i + 2], "GLSL.std.450", 13))
+            glsl = words[i + 1]; // OpExtInstImport
+        if (separate && op == 12 && width == 8 && words[i + 3] == glsl &&
+            (words[i + 4] == 46 || words[i + 4] == 50) && [half containsIndex:words[i + 1]]) {
+            uint32_t type = words[i + 1], result = words[i + 2], next = words[3];
+            uint32_t x = words[i + 5], y = words[i + 6], z = words[i + 7];
+            // FMix is x + (y - x) * z. Fma is x * y + z.
+            uint32_t mix[] = {5u << 16 | 131, type, next,     y,    x,
+                              5u << 16 | 133, type, next + 1, next, z,
+                              5u << 16 | 129, type, result,   x,    next + 1};
+            uint32_t fma[] = {5u << 16 | 133, type, next,   x,    y,
+                              5u << 16 | 129, type, result, next, z};
+            BOOL mixes = words[i + 4] == 46;
+            words[3] += mixes ? 2 : 1;
+            [blob replaceBytesInRange:NSMakeRange(i * 4, 32)
+                            withBytes:mixes ? mix : fma
+                               length:mixes ? sizeof(mix) : sizeof(fma)];
+            words = blob.mutableBytes;
+            count = blob.length / 4;
+            continue;
+        }
+        NSNumber *vector = op == 148 && width == 5 ? vectors[@(words[i + 3])] : nil;
+        if (vector) {
+            // OpDot is a component-wise product, then the sum of its components.
+            uint32_t type = words[i + 1], result = words[i + 2], next = words[3];
+            uint32_t size = vectors[vector].unsignedIntValue, sum = next + 1;
+            uint32_t product[] = {5u << 16 | 133, vector.unsignedIntValue, next, words[i + 3],
+                                  words[i + 4]};
+            NSMutableData *dot = [NSMutableData dataWithBytes:product length:sizeof(product)];
+            for (uint32_t k = 0; k < size; k++)
+                [dot appendBytes:(uint32_t[]){5u << 16 | 81, type, next + 1 + k, next, k}
+                          length:20]; // OpCompositeExtract
+            for (uint32_t k = 1; k < size; k++) {
+                uint32_t total = k == size - 1 ? result : next + size + k;
+                [dot appendBytes:(uint32_t[]){5u << 16 | 129, type, total, sum, next + 1 + k}
+                          length:20];
+                sum = total;
+            }
+            words[3] += 2 * size - 1;
+            [blob replaceBytesInRange:NSMakeRange(i * 4, 20) withBytes:dot.bytes length:dot.length];
+            words = blob.mutableBytes;
+            count = blob.length / 4;
+            continue;
+        }
+        // OpFAdd and OpFSub
+        if (separate && (op == 129 || op == 131) && width >= 5 && [half containsIndex:words[i + 1]])
             [exact appendBytes:(uint32_t[]){3u << 16 | FC_OpDecorate, words[i + 2], 42}
                         length:12]; // NoContraction
         if (op == FC_OpDecorate && width >= 4) {
