@@ -22,7 +22,6 @@ class CuprumGPUFramebuffer : public IOFramebuffer {
     IOItemCount count = 10;
     IODisplayModeID preferred = 2, current = 0;
     OSData *edid = nullptr;
-    bool retina = false;
     IOBufferMemoryDescriptor *screen = nullptr;
     IOPhysicalAddress physical = 0;
     struct Interrupt {
@@ -293,7 +292,7 @@ IOReturn CuprumGPUFramebuffer::getInformationForDisplayMode(IODisplayModeID id,
     out->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag;
     if (out->nominalWidth >= 2560)
         out->flags |= kDisplayModeValidForHiResFlag;
-    if (id == preferred && !retina)
+    if (id == preferred)
         out->flags |= kDisplayModeDefaultFlag;
     return kIOReturnSuccess;
 }
@@ -375,7 +374,9 @@ void CuprumGPUFramebuffer::preferHiDPI() {
         bytes[127] -= bytes[n];
     edid->release();
     edid = copy;
-    retina = true;
+    // Keep the startup mode and the default flag in step with the first EDID timing.
+    preferred = i + 1;
+    setProperty("CuprumGPUDoubledMode", kOSBooleanTrue);
 }
 
 IOReturn CuprumGPUFramebuffer::getDDCBlock(IOIndex index, UInt32 n, IOSelect type, IOOptionBits,

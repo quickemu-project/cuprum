@@ -204,15 +204,13 @@ class CuprumDisplayReserve : public OSObject {
         const uint64_t stride = (uint64_t(pixels.bytesPerRow) + 255) & ~255ULL;
         if (!stride || stride > 3840 * 4 || !pixels.activeHeight || pixels.activeHeight > 2400)
             return;
-        const uint64_t bytes = (stride * pixels.activeHeight + 4095) & ~4095ULL;
-        // CuprumGPUFramebuffer clears the startup mode's default flag only when its
-        // EDID advertises the doubled mode. WindowServer can select either at login.
-        IODisplayModeInformation info = {};
-        if (!fb->getInformationForDisplayMode(mode, &info) &&
-            !(info.flags & kDisplayModeDefaultFlag) && pixels.bytesPerRow <= 1920 * 4 &&
-            pixels.activeHeight <= 1200) {
-            const uint64_t pitch = (2ULL * pixels.bytesPerRow + 255) & ~255ULL;
-            hiDPI = (pitch * 2 * pixels.activeHeight + 4095) & ~4095ULL;
+        uint64_t bytes = (stride * pixels.activeHeight + 4095) & ~4095ULL;
+        // The base mode can be a fallback when the host reports no size.
+        // Keep it eligible for the same reserve as the doubled startup mode.
+        if (fb->getProperty("CuprumGPUDoubledMode") == kOSBooleanTrue) {
+            hiDPI = bytes;
+            const uint64_t pitch = (pixels.bytesPerRow / 2 + 255) & ~255ULL;
+            bytes = (pitch * (pixels.activeHeight / 2) + 4095) & ~4095ULL;
         }
         uint64_t capacity = hiDPI ? hiDPI : bytes;
         for (auto &buffer : buffers) {
