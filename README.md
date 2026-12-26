@@ -49,6 +49,10 @@ seven guests.
 | Big Sur 11.7.11 | `11.0` | WebGL 1 only. Experimental WebGL 2 stayed off. |
 | Catalina 10.15.7 | `10.15` | Not tested |
 
+In Safari 26, WebGL needs a guest with at least four CPU cores. With fewer
+cores, the canvas stays blank. Threads do not count: on a host with SMT, set
+`cpu_cores="8"` in the Quickemu configuration to give the guest four cores.
+
 See the [compatibility results](https://github.com/quickemu-project/cuprum/wiki/Compatibility) for the exact macOS
 builds, driver commits and limits of each test.
 
