@@ -383,8 +383,10 @@ NSString *CULinkVisible(CUFunction *function, NSArray<CUFunction *> *functions) 
     if (!symbols)
         return nil;
     for (NSUInteger i = 0; i < n; i++) {
+        // The code can call the functions in another order than the descriptor lists them.
+        NSUInteger match = [[functions valueForKey:@"name"] indexOfObject:names[i]];
         symbols[i] = [names[i] UTF8String];
-        symbols[i + n] = functions[i].source.UTF8String;
+        symbols[i + n] = functions[match == NSNotFound ? i : match].source.UTF8String;
     }
     int status = link(function.source.UTF8String, function.stage.UTF8String, symbols, symbols + n,
                       n, &result, &length, NULL, 0);
