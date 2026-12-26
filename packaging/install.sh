@@ -175,4 +175,8 @@ trap 'cleanup "$?"' EXIT
 install -m 644 -o root -g wheel "$KIT/COMMIT" "$STATE/"
 # A panic during the restart must not lose the new kernel collection.
 sync
+# sync can return early. F_FULLFSYNC (51) waits until the disk holds the file.
+files=("$STATE/COMMIT")
+[[ $target == 10.15 ]] || files=("$KC" "${files[@]}")
+perl -e 'for (@ARGV) { open(F, "<", $_) && fcntl(F, 51, 0) or die "$_: $!\n" }' "${files[@]}"
 echo 'Cuprum installed. Restart to load the driver.'
