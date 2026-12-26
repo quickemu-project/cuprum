@@ -1,0 +1,65 @@
+SPDX-License-Identifier: LGPL-3.0-or-later
+Cuprum, 2026-12-26. Read unsigned 16-bit index triplets, which VFX uses for the Memoji editor.
+
+--- a/translator/translator/src/passes/mod.rs
++++ b/translator/translator/src/passes/mod.rs
+@@ -43,6 +43,7 @@
+     Half4,
+     UChar4Normalized,
+     Int1010102Normalized,
++    UShort3,
+ }
+
+ impl StageInFormat {
+@@ -50,7 +51,7 @@
+         match self {
+             Self::Float | Self::Int | Self::UInt | Self::Half2 | Self::UChar4Normalized
+             | Self::Int1010102Normalized => 4,
+-            Self::Half3 => 6,
++            Self::Half3 | Self::UShort3 => 6,
+             Self::Float2 | Self::Int2 | Self::UInt2 | Self::Half4 => 8,
+             Self::Float3 | Self::Int3 | Self::UInt3 => 12,
+             Self::Float4 | Self::Int4 | Self::UInt4 => 16,
+--- a/translator/translator/src/passes/resources/collapse.rs
++++ b/translator/translator/src/passes/resources/collapse.rs
+@@ -2490,7 +2490,7 @@
+         .ok_or_else(|| format!("kernel stage_in attribute {} has a parameter type that is not a scalar or vector", attribute.attribute))?;
+     let float_ty = ctx.ty_float();
+     let want_float = element_ty == float_ty;
+-    let int_class = matches!(attribute.format, F::Int | F::Int2 | F::Int3 | F::Int4 | F::UInt | F::UInt2 | F::UInt3 | F::UInt4);
++    let int_class = matches!(attribute.format, F::Int | F::Int2 | F::Int3 | F::Int4 | F::UInt | F::UInt2 | F::UInt3 | F::UInt4 | F::UShort3);
+     let signed_format = matches!(attribute.format, F::Int | F::Int2 | F::Int3 | F::Int4);
+     if int_class == want_float {
+         return Err(format!(
+@@ -2523,6 +2523,20 @@
+                 }
+             }
+         }
++        F::UShort3 => {
++            let bits = ctx.const_uint(16);
++            for lane in 0..3 {
++                let offset = ctx.const_uint(lane % 2 * 16);
++                let value = emit(ctx, loads, Op::BitFieldUExtract, uint_ty, vec![
++                    Operand::IdRef(words[lane as usize / 2]), Operand::IdRef(offset), Operand::IdRef(bits),
++                ]);
++                components.push(if element_ty == uint_ty {
++                    value
++                } else {
++                    emit(ctx, loads, Op::Bitcast, element_ty, vec![Operand::IdRef(value)])
++                });
++            }
++        }
+         F::Half2 | F::Half3 | F::Half4 => {
+             let v2 = ctx.ty_vecf(2);
+             let ext = ctx.glsl();
+--- a/translator/wrapper/src/lib.rs
++++ b/translator/wrapper/src/lib.rs
+@@ -70,7 +70,7 @@
+     for i in 0..na as usize {
+         let Some(&[attribute, buffer_index, offset, fmt]) = take(4) else { return 0 };
+         let format = match fmt {
+-            9 => F::UChar4Normalized,
++            9 => F::UChar4Normalized, 14 => F::UShort3,
+             25 => F::Half2, 26 => F::Half3, 27 => F::Half4,
+             28 => F::Float, 29 => F::Float2, 30 => F::Float3, 31 => F::Float4,
+             32 => F::Int, 33 => F::Int2, 34 => F::Int3, 35 => F::Int4,
