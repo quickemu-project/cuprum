@@ -194,16 +194,16 @@ class CuprumDisplayLoan : public IOGeneralMemoryDescriptor {
   public:
     CuprumDisplayReserve *reserve = nullptr;
     unsigned slot = 0;
+    bool prepared = false;
     bool bind(IOBufferMemoryDescriptor *buffer, uint64_t length) {
         IOAddressRange range = {reinterpret_cast<IOVirtualAddress>(buffer->getBytesNoCopy()),
                                 length};
         bzero(buffer->getBytesNoCopy(), buffer->getLength());
-        // As for a wired IOBufferMemoryDescriptor, keep one preparation until
-        // free(), independently of the allocPhysical/deallocPhysical pair.
-        return initWithOptions(&range, 1, 0, kernel_task,
-                               kIOMemoryTypeVirtual64 | kIOMemoryMapperNone | kIOMemoryThreadSafe |
-                                   kIOMemoryAutoPrepare | kIODirectionInOut) &&
-               prepare() == kIOReturnSuccess;
+        prepared = initWithOptions(&range, 1, 0, kernel_task,
+                                   kIOMemoryTypeVirtual64 | kIOMemoryMapperNone |
+                                       kIOMemoryThreadSafe | kIODirectionInOut) &&
+                   prepare() == kIOReturnSuccess;
+        return prepared;
     }
     // The general descriptor's copy-on-write override is not exported before Sonoma.
     IOMemoryMap *makeMapping(IOMemoryDescriptor *owner, task_t task, IOVirtualAddress address,
@@ -326,6 +326,8 @@ OSDefineMetaClassAndStructors(CuprumDisplayReserve, OSObject);
 void CuprumDisplayLoan::free() {
     auto *pool = reserve;
     unsigned index = slot;
+    if (prepared)
+        complete();
     IOGeneralMemoryDescriptor::free();
     if (pool) {
         pool->giveBack(index);
@@ -392,7 +394,9 @@ class CuprumVidMemory : public IOAccelVidMemory {
     }
     static void releasePages(IOMemoryDescriptor *allocation) {
         if (allocation) {
-            allocation->complete();
+            // A retained loan must stay wired even after physical detachment.
+            if (!OSDynamicCast(CuprumDisplayLoan, allocation))
+                allocation->complete();
             allocation->release();
         }
     }
