@@ -682,6 +682,21 @@ static VkSampler staticSampler(VkDevice device, NSDictionary *state) {
                 if (!b->sampler)
                     return nil;
             }
+        } else if ([kind isEqual:@"EmbeddedArgBufferTexture"]) {
+            // https://github.com/nullmoth/nvidia-macos-driver/blob/87e524ab36f12d17c04626d6cf7fc3bde1cc63e4/translator/translator/src/reflect/mod.rs
+            NSDictionary *source = item[@"embedded_source"];
+            if (![source isKindOfClass:NSDictionary.class] ||
+                ![source[@"buffer_index"] isKindOfClass:NSNumber.class] ||
+                ![source[@"field_offset"] isKindOfClass:NSNumber.class] ||
+                [source[@"buffer_index"] unsignedLongLongValue] >= 32 ||
+                [source[@"field_offset"] unsignedLongLongValue] > UINT32_MAX)
+                return nil;
+            b->embedded = YES;
+            b->bufferIndex = [source[@"buffer_index"] unsignedIntValue];
+            b->fieldOffset = [source[@"field_offset"] unsignedIntValue];
+            b->writable = [item[@"access"] isEqual:@"Storage"];
+            b->type =
+                b->writable ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         } else if ([kind isEqual:@"StorageImage"]) {
             b->type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             b->writable = YES;

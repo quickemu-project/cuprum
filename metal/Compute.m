@@ -294,8 +294,24 @@
             }
             case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
             case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: {
-                CUTexture *texture = b.fetch ? (slot < 8 ? resources->fetch[slot] : nil)
-                                             : (slot < 128 ? resources->textures[slot] : nil);
+                CUTexture *texture;
+                if (b.embedded) {
+                    CUBuffer *buffer = resources->buffers[b.bufferIndex];
+                    NSUInteger base = resources->offsets[b.bufferIndex];
+                    NSUInteger field = b.fieldOffset + j * sizeof(uint64_t);
+                    if (buffer && buffer->gpu != cb->gpu)
+                        return [self rejectBinding:b
+                                              slot:b.bufferIndex
+                                            reason:@"wrong buffer device"];
+                    if (buffer &&
+                        (base > buffer.length || field + sizeof(uint64_t) > buffer.length - base))
+                        return [self rejectBinding:b
+                                              slot:b.bufferIndex
+                                            reason:@"texture outside argument buffer"];
+                    texture = [buffer argumentTextureAtOffset:base + field];
+                } else
+                    texture = b.fetch ? (slot < 8 ? resources->fetch[slot] : nil)
+                                      : (slot < 128 ? resources->textures[slot] : nil);
                 if (!texture && !b.fetch)
                     texture = [self zeroTexture:b];
                 if (!texture || texture->gpu != cb->gpu)

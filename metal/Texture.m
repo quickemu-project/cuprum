@@ -213,6 +213,7 @@ __attribute__((target("sse4.1"))) static void streamRow(void *dst, void *src, si
 @property(strong) MTLTextureDescriptor *desc;
 @property(strong) CUTexture *parent;
 @property(strong) CUBuffer *backing;
+@property uint64_t argumentID;
 @property NSUInteger bufferBytesPerRow, bufferOffset, iosurfacePlane;
 - (BOOL)createImage:(IOSurfaceRef)s plane:(NSUInteger)plane;
 - (BOOL)createViews;
@@ -221,6 +222,10 @@ __attribute__((target("sse4.1"))) static void streamRow(void *dst, void *src, si
 static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
     return length && offset < limit && length <= limit - offset;
 }
+
+// Argument bytes can be copied. Resolve opaque IDs without retaining the textures.
+// https://developer.apple.com/documentation/metal/mtlargumentencoder
+static NSMapTable<NSNumber *, CUTexture *> *argumentTextures;
 
 @implementation CUBuffer
 // The app can release its memory before the GPU work runs. Map the same pages again, so that they
@@ -254,6 +259,30 @@ static BOOL fits(NSUInteger limit, NSUInteger offset, NSUInteger length) {
 }
 - (void *)contents {
     return external ?: mapped;
+}
+- (void)setArgumentTexture:(CUTexture *)texture atOffset:(NSUInteger)offset {
+    if (!fits(_length, offset, sizeof(uint64_t)))
+        return;
+    static uint64_t nextID;
+    @synchronized(CUTexture.class) {
+        if (texture && !texture.argumentID) {
+            if (!argumentTextures)
+                argumentTextures = [NSMapTable strongToWeakObjectsMapTable];
+            texture.argumentID = ++nextID;
+            [argumentTextures setObject:texture forKey:@(texture.argumentID)];
+        }
+        uint64_t identifier = texture.argumentID;
+        memcpy((pages ?: mapped) + offset, &identifier, sizeof(identifier));
+    }
+}
+- (CUTexture *)argumentTextureAtOffset:(NSUInteger)offset {
+    uint64_t identifier;
+    if (!fits(_length, offset, sizeof(identifier)))
+        return nil;
+    @synchronized(CUTexture.class) {
+        memcpy(&identifier, (pages ?: mapped) + offset, sizeof(identifier));
+        return [argumentTextures objectForKey:@(identifier)];
+    }
 }
 - (uint64_t)gpuAddress {
     VkBufferDeviceAddressInfo info = {.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
