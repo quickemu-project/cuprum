@@ -126,7 +126,7 @@ static NSDictionary *readConstants(MTLFunctionConstantValues *values, NSString *
 @property MTLDataType dataType, textureDataType;
 @property MTLBindingAccess access;
 @property MTLTextureType textureType;
-@property BOOL elementIsArgumentBuffer, isDepthTexture;
+@property BOOL elementIsArgumentBuffer, isDepthTexture, hasSamplerOrPointer;
 @property NSArray<CUReflectedType *> *members;
 @property CUReflectedType *element;
 @end
@@ -385,6 +385,9 @@ static CUReflectedType *reflectStruct(NSString *key, NSDictionary *nodes, NSMuta
                    [node containsString:@"!\"air.indirect_buffer\""]) {
             member = pointerType(member, node, size);
         }
+        if (nested.hasSamplerOrPointer || member.dataType == MTLDataTypeSampler ||
+            member.dataType == MTLDataTypePointer)
+            structure.hasSamplerOrPointer = YES;
         if (length) {
             CUReflectedType *array = [CUReflectedType new];
             array.dataType = MTLDataTypeArray;
@@ -648,7 +651,8 @@ id CUComputeReflection(id function) {
     arg.arrayLength = 1;
     arg.access = airAccess(node);
     reflectBuffer(arg, node, nodes, [NSMutableDictionary dictionary]);
-    if (!arg.bufferDataSize || !arg.bufferStructType.members.count)
+    if (!arg.bufferDataSize || !arg.bufferStructType.members.count ||
+        arg.bufferStructType.hasSamplerOrPointer)
         return nil;
     if (reflection)
         *reflection = (MTLArgument *)arg;
