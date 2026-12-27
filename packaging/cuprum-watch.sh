@@ -8,6 +8,7 @@ data=/Library/GPUBundles/CuprumMetal.bundle
 system=/System/Library/Extensions/CuprumMetal.bundle
 alias_path=/Library/GPUBundles/CuprumMetalSystem.bundle
 build=$(sw_vers -buildVersion)
+[[ -n $build ]]
 echo "$(date) Checking Cuprum on $build"
 [[ -d $data && ! -L $data ]] || exit 1
 previous=
@@ -20,7 +21,12 @@ record() {
 }
 
 # The boot name never changes. A registry change applies only to new clients.
-if [[ -d $system ]] && diff -qr "$data" "$system" && codesign --verify --deep --strict "$system"; then
+comparison=1
+if [[ -d $system ]]; then
+    comparison=0
+    diff -qr "$data" "$system" || comparison=$?
+fi
+if ((comparison == 0)) && codesign --verify --deep --strict "$system"; then
     [[ ! -e $alias_path || -L $alias_path ]]
     if [[ $(readlink "$alias_path" || :) != "$system" ]]; then
         ln -sfn "$system" "$alias_path"
@@ -32,6 +38,10 @@ if [[ -d $system ]] && diff -qr "$data" "$system" && codesign --verify --deep --
     exit 0
 fi
 ./select-metal CuprumMetal
+if ((comparison != 1)); then
+    echo 'Cannot verify the system copy. Skipping repair.'
+    exit 1
+fi
 
 # Only repair installations that used a system copy on an earlier build.
 # A failed attempt must not prevent repair on the next macOS update.

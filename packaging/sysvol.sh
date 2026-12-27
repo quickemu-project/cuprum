@@ -32,6 +32,8 @@ if ! csrutil authenticated-root status | grep -iq disabled; then
     exit 1
 fi
 if [[ $action == install ]]; then
+    build=$(sw_vers -buildVersion)
+    [[ -n $build ]]
     [[ ! -L $data && -x $data/Contents/MacOS/CuprumMetal ]]
     codesign --verify --deep --strict "$data"
     [[ ! -e $alias_path || -L $alias_path ]]
@@ -76,7 +78,7 @@ else
 fi
 bless --folder "$root/System/Library/CoreServices" --bootefi --create-snapshot
 if [[ $action == install ]]; then
-    printf 'pending=%s\n' "$(sw_vers -buildVersion)" >"$state/watch-state.new"
+    printf 'pending=%s\n' "$build" >"$state/watch-state.new"
     mv "$state/watch-state.new" "$state/watch-state"
 fi
 echo 'Restart to use the new system snapshot.'
