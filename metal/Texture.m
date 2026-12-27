@@ -1022,6 +1022,19 @@ static BOOL cube(MTLTextureType type) {
           bytesPerImage:0];
 }
 
+// A packed view must cover exactly the active pixels, not the row padding.
+static BOOL packedPlane(MTLTextureDescriptor *d, IOSurfaceRef s, NSUInteger plane,
+                        NSUInteger element) {
+    if (d.width * 4 != IOSurfaceGetWidthOfPlane(s, plane) ||
+        d.height != IOSurfaceGetHeightOfPlane(s, plane))
+        return NO;
+    if (d.pixelFormat == MTLPixelFormatRGBA32Uint && d.usage == MTLTextureUsageShaderWrite)
+        return element == 4 && IOSurfaceGetBytesPerRowOfPlane(s, plane) % 16 == 0;
+    return IOSurfaceGetPixelFormat(s) == '420f' && !plane && IOSurfaceGetPlaneCount(s) == 2 &&
+           element == 1 && d.pixelFormat == MTLPixelFormatRGBA8Unorm &&
+           d.usage == MTLTextureUsageShaderRead;
+}
+
 - (BOOL)attachSurface:(IOSurfaceRef)s plane:(NSUInteger)plane {
     NSUInteger count = IOSurfaceGetPlaneCount(s);
     if (plane >= MAX(count, 1) || self.sampleCount != 1 || self.mipmapLevelCount != 1 ||
@@ -1031,14 +1044,10 @@ static BOOL cube(MTLTextureType type) {
                height = IOSurfaceGetHeightOfPlane(s, plane);
     NSUInteger pitch = IOSurfaceGetBytesPerRowOfPlane(s, plane);
     NSUInteger element = IOSurfaceGetBytesPerElementOfPlane(s, plane);
-    BOOL packed = IOSurfaceGetPixelFormat(s) == '420f' && !plane && count == 2 && element == 1 &&
-                  self.pixelFormat == MTLPixelFormatRGBA8Unorm &&
-                  self.usage == MTLTextureUsageShaderRead && self.width * 4 == width &&
-                  self.height == height;
     // Core Image uses smaller textures inside padded intermediate surfaces.
     if (self.width > width || self.height > height ||
-        (!packed && element && element != blockBytes) || pitch < self.width * blockBytes ||
-        self.height > IOSurfaceGetAllocSize(s) / pitch)
+        (element && element != blockBytes && !packedPlane(_desc, s, plane, element)) ||
+        pitch < self.width * blockBytes || self.height > IOSurfaceGetAllocSize(s) / pitch)
         return NO;
     uintptr_t start = (uintptr_t)IOSurfaceGetBaseAddress(s);
     uintptr_t base = (uintptr_t)IOSurfaceGetBaseAddressOfPlane(s, plane);
@@ -1159,7 +1168,7 @@ static BOOL cube(MTLTextureType type) {
         CUTexture *base = [cache objectForKey:key];
         if (base) {
             NSUInteger element = IOSurfaceGetBytesPerElementOfPlane(s, plane);
-            if (element && element != base->blockBytes && d.usage != MTLTextureUsageShaderRead)
+            if (element && element != base->blockBytes && !packedPlane(d, s, plane, element))
                 return nil;
             CUTexture *t = [base newView:[d copy]
                                   levels:NSMakeRange(0, 1)
