@@ -9,6 +9,7 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/graphics/IOFramebuffer.h>
+#include <libkern/c++/OSSharedPtr.h>
 #include <sys/proc.h>
 #include <sys/kauth.h>
 #include <pexpert/pexpert.h>
@@ -182,16 +183,50 @@ static IOBufferMemoryDescriptor *allocateVRAM(uint64_t bytes) {
     return pages;
 }
 
+class CuprumDisplayReserve;
+
+// A map retains the virtual descriptor, not just its physical storage. Give each
+// loan its own descriptor so that an old mapping can never name a new loan.
+// https://github.com/apple-oss-distributions/xnu/blob/xnu-7195.141.2/iokit/Kernel/IOMemoryDescriptor.cpp#L5682-L5741
+class CuprumDisplayLoan : public IOGeneralMemoryDescriptor {
+    OSDeclareDefaultStructors(CuprumDisplayLoan);
+
+  public:
+    CuprumDisplayReserve *reserve = nullptr;
+    unsigned slot = 0;
+    bool prepared = false;
+    bool bind(IOBufferMemoryDescriptor *buffer, uint64_t length) {
+        IOAddressRange range = {reinterpret_cast<IOVirtualAddress>(buffer->getBytesNoCopy()),
+                                length};
+        bzero(buffer->getBytesNoCopy(), buffer->getLength());
+        prepared = initWithOptions(&range, 1, 0, kernel_task,
+                                   kIOMemoryTypeVirtual64 | kIOMemoryMapperNone |
+                                       kIOMemoryThreadSafe | kIODirectionInOut) &&
+                   prepare() == kIOReturnSuccess;
+        return prepared;
+    }
+    // The general descriptor's copy-on-write override is not exported before Sonoma.
+    IOMemoryMap *makeMapping(IOMemoryDescriptor *owner, task_t task, IOVirtualAddress address,
+                             IOOptionBits options, IOByteCount offset,
+                             IOByteCount length) override {
+        return IOMemoryDescriptor::makeMapping(owner, task, address, options, offset, length);
+    }
+    void free() override;
+};
+OSDefineMetaClassAndStructors(CuprumDisplayLoan, IOGeneralMemoryDescriptor);
+
 class CuprumDisplayReserve : public OSObject {
     OSDeclareDefaultStructors(CuprumDisplayReserve);
     // Keep three buffers for each display set during account handover.
     static constexpr unsigned count = 6;
     IOBufferMemoryDescriptor *buffers[count] = {};
+    bool busy[count] = {};
     uint64_t size = 0, hiDPI = 0;
     unsigned largeCount = 0, reported = 0;
 
   public:
-    using OSObject::init;
+    IOLock *lock = nullptr;
+    bool init() override { return OSObject::init() && (lock = IOLockAlloc()); }
     void fill(IOFramebuffer *fb) {
         IODisplayModeID mode;
         IOIndex depth;
@@ -227,76 +262,149 @@ class CuprumDisplayReserve : public OSObject {
             if (capacity > bytes)
                 ++largeCount;
         }
-        __atomic_store_n(&size, bytes, __ATOMIC_RELEASE);
+        IOLockLock(lock);
+        size = bytes;
+        IOLockUnlock(lock);
     }
-    IOBufferMemoryDescriptor *take(uint64_t length, uint64_t bytes) {
-        const uint64_t normal = __atomic_load_n(&size, __ATOMIC_ACQUIRE);
+    IOMemoryDescriptor *take(uint64_t length, uint64_t bytes) {
+        IOLockLock(lock);
+        const uint64_t normal = size;
         const uint64_t doubled = normal ? hiDPI : 0;
         // Take small buffers first. Never recycle a buffer while an aperture can still map it.
         unsigned limit = bytes == normal ? count : bytes == doubled ? largeCount : 0;
         while (limit) {
-            if (auto *pages = __atomic_exchange_n(&buffers[--limit], nullptr, __ATOMIC_ACQ_REL)) {
-                pages->setLength(length);
-                return pages;
+            unsigned slot = --limit;
+            if (!buffers[slot] || busy[slot])
+                continue;
+            busy[slot] = true;
+            IOLockUnlock(lock);
+            auto *loan = OSTypeAlloc(CuprumDisplayLoan);
+            if (!loan) {
+                giveBack(slot);
+                return nullptr;
             }
+            retain();
+            loan->reserve = this;
+            loan->slot = slot;
+            if (!loan->bind(buffers[slot], length))
+                OSSafeReleaseNULL(loan);
+            return loan;
         }
         const unsigned reason = bytes == normal ? 1 : bytes == doubled ? 2 : 4;
-        if (!(__atomic_fetch_or(&reported, reason, __ATOMIC_RELAXED) & reason))
+        bool first = !(reported & reason);
+        reported |= reason;
+        IOLockUnlock(lock);
+        if (first)
             IOLog("CuprumGPUAccel: VRAM miss for %llu bytes, display %llu, HiDPI %llu\n", length,
                   normal, doubled);
         return nullptr;
     }
-    void drain() {
-        for (auto &buffer : buffers)
-            if (auto *pages = __atomic_exchange_n(&buffer, nullptr, __ATOMIC_ACQ_REL)) {
+    void giveBack(unsigned slot) {
+        IOLockLock(lock);
+        busy[slot] = false;
+        IOLockUnlock(lock);
+    }
+    // Stop new loans. Outstanding loans keep the backing wired until free().
+    void close() {
+        IOLockLock(lock);
+        size = 0;
+        IOLockUnlock(lock);
+    }
+    void free() override {
+        for (auto *pages : buffers)
+            if (pages) {
                 pages->complete();
                 pages->release();
             }
+        if (lock)
+            IOLockFree(lock);
+        OSObject::free();
     }
 };
 OSDefineMetaClassAndStructors(CuprumDisplayReserve, OSObject);
+
+void CuprumDisplayLoan::free() {
+    auto *pool = reserve;
+    unsigned index = slot;
+    if (prepared)
+        complete();
+    IOGeneralMemoryDescriptor::free();
+    if (pool) {
+        pool->giveBack(index);
+        pool->release();
+    }
+}
 
 class CuprumVidMemory : public IOAccelVidMemory {
     OSDeclareDefaultStructors(CuprumVidMemory);
     NM_TAHOE_FWD(CuprumVidMemory);
 
   public:
-    IOBufferMemoryDescriptor *pages = nullptr;
+    IOMemoryDescriptor *pages = nullptr;
     CuprumDisplayReserve *reserve = nullptr;
+    OSSharedPtr<IOMemoryDescriptor> copyPages() {
+        if (reserve)
+            IOLockLock(reserve->lock);
+        OSSharedPtr<IOMemoryDescriptor> result(pages, OSRetain);
+        if (reserve)
+            IOLockUnlock(reserve->lock);
+        return result;
+    }
     bool allocPhysical() override {
-        if (pages)
+        if (copyPages())
             return true;
         const auto length = getLength();
         if (!length || length > 256ULL * 1024 * 1024)
             return false;
         const auto bytes = (length + 4095) & ~4095ULL;
-        pages = allocateVRAM(bytes);
-        if (!pages && reserve) {
-            pages = reserve->take(length, bytes);
-            if (pages)
+        IOMemoryDescriptor *allocation = allocateVRAM(bytes);
+        if (!allocation && reserve) {
+            allocation = reserve->take(length, bytes);
+            if (allocation)
                 IOLog("CuprumGPUAccel: using display reserve for %llu bytes\n", length);
         }
-        if (!pages) {
+        if (!allocation) {
             static bool reported = false;
             if (!reserve && !__atomic_exchange_n(&reported, true, __ATOMIC_RELAXED))
                 IOLog("CuprumGPUAccel: contiguous VRAM unavailable for %llu bytes\n", length);
             return false;
         }
-        *reinterpret_cast<uint64_t *>(reinterpret_cast<uint8_t *>(this) + 0xc8) =
-            pages->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone);
+        auto address = allocation->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone);
+        if (reserve)
+            IOLockLock(reserve->lock);
+        if (!pages) {
+            pages = allocation;
+            *reinterpret_cast<uint64_t *>(reinterpret_cast<uint8_t *>(this) + 0xc8) = address;
+            allocation = nullptr;
+        }
+        if (reserve)
+            IOLockUnlock(reserve->lock);
+        releasePages(allocation);
         return true;
     }
     void deallocPhysical() override {
-        if (!pages)
-            return;
+        if (reserve)
+            IOLockLock(reserve->lock);
+        auto *allocation = pages;
+        pages = nullptr;
         *reinterpret_cast<uint64_t *>(reinterpret_cast<uint8_t *>(this) + 0xc8) = 0;
-        pages->complete();
-        OSSafeReleaseNULL(pages);
+        if (reserve)
+            IOLockUnlock(reserve->lock);
+        releasePages(allocation);
+    }
+    static void releasePages(IOMemoryDescriptor *allocation) {
+        if (allocation) {
+            // A retained loan must stay wired even after physical detachment.
+            if (!OSDynamicCast(CuprumDisplayLoan, allocation))
+                allocation->complete();
+            allocation->release();
+        }
     }
     uint64_t getPhysicalSegment(unsigned long long offset, unsigned long long *size) override {
         IOByteCount contiguous = 0;
+        auto memory = copyPages();
         auto address =
-            pages ? pages->getPhysicalSegment(offset, &contiguous, kIOMemoryMapperNone) : 0;
+            memory ? memory->getPhysicalSegment(offset, &contiguous, kIOMemoryMapperNone) : 0;
         if (size)
             *size = contiguous;
         return address;
@@ -322,10 +430,11 @@ class CuprumResource : public IOAccelResource2 {
     }
 
   public:
-    IOBufferMemoryDescriptor *memory() {
+    OSSharedPtr<IOMemoryDescriptor> aperture;
+    OSSharedPtr<IOMemoryDescriptor> memory() {
         auto *v = OSDynamicCast(CuprumVidMemory,
                                 *reinterpret_cast<OSObject *const *>(fields() + kNvResVidMem));
-        return v ? v->pages : nullptr;
+        return v ? v->copyPages() : nullptr;
     }
     void rebuildPagingBuffer() override {}
     uint64_t getLevelOffset(unsigned char face, unsigned char lod, int *stride) override {
@@ -343,15 +452,18 @@ class CuprumResource : public IOAccelResource2 {
             *count = 1;
         return size;
     }
-    bool addToAperture() override { return memory() != nullptr; }
-    void removeFromAperture() override {}
+    bool addToAperture() override {
+        if (!aperture)
+            aperture = memory();
+        return aperture != nullptr;
+    }
+    void removeFromAperture() override { aperture.reset(); }
     void *getApertureMemoryDescriptor(unsigned long long *offset) override {
         if (offset)
             *offset = 0;
-        return memory();
+        return aperture.get();
     }
     void describe(CuprumPlane &plane) {
-        plane.memory = memory();
         plane.flip.width = *reinterpret_cast<const uint16_t *>(fields() + kNvResWidth);
         plane.flip.height = *reinterpret_cast<const uint16_t *>(fields() + kNvResHeight);
         plane.stride = nvResPitch(fields());
@@ -416,6 +528,7 @@ class CuprumDisplayPipe : public IOAccelLegacyDisplayPipe {
         if (!transaction || !display)
             return kIOReturnNotReady;
         CuprumPlane plane = {};
+        OSSharedPtr<IOMemoryDescriptor> backing;
         plane.flip.transactionAbs = mach_absolute_time();
         if (auto *surface = transaction->getPlaneIOSurface(0, 0)) {
             if (surface->getWidth() > UINT32_MAX || surface->getHeight() > UINT32_MAX ||
@@ -430,6 +543,8 @@ class CuprumDisplayPipe : public IOAccelLegacyDisplayPipe {
         } else if (auto *resource =
                        OSDynamicCast(CuprumResource, transaction->getPlaneResource(0, 0))) {
             resource->describe(plane);
+            backing = resource->memory();
+            plane.memory = backing.get();
         } else
             return kIOReturnSuccess;
         return display->callPlatformFunction("cuprum.present", false, &plane, nullptr, nullptr,
@@ -832,7 +947,7 @@ void CuprumGPUAccel::tearDown() {
     OSSafeReleaseNULL(timeout);
     OSSafeReleaseNULL(loop);
     if (reserve)
-        reserve->drain();
+        reserve->close();
     IOLockLock(state);
     withdraw("Stopped");
     carrierCount = 0;
