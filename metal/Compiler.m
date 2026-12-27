@@ -286,7 +286,7 @@ static void (*releaseResult)(uint8_t *, size_t);
 static void (*setLengths)(const uint32_t *, uint32_t);
 static void (*setSamples)(uint32_t);
 static uint32_t (*setLayout)(const uint32_t *, uint32_t);
-static NSString *cacheDirectory;
+static NSString *cacheDirectory, *readOnlyDirectory;
 static void *translator;
 static uint32_t capabilities;
 
@@ -294,6 +294,20 @@ static uint32_t capabilities;
 static BOOL canRead(NSString *directory) {
     int file = directory ? open(directory.fileSystemRepresentation, O_RDONLY | O_CLOEXEC) : -1;
     return file >= 0 && !close(file);
+}
+
+// A sandbox can allow reads of the user's cache but deny new entries.
+static BOOL canCreateEntry(NSString *directory) {
+    char path[PATH_MAX];
+    NSString *probe = [directory stringByAppendingPathComponent:@".probe.XXXXXX"];
+    if (![probe getFileSystemRepresentation:path maxLength:sizeof(path)])
+        return NO;
+    int file = mkstemp(path);
+    if (file < 0)
+        return NO;
+    unlink(path);
+    close(file);
+    return YES;
 }
 
 static BOOL loadTranslator(void) {
@@ -342,17 +356,24 @@ static BOOL loadTranslator(void) {
                                    NSFilePosixPermissions : @0700
                                }
                                     error:NULL];
+      if (canRead(directory)) {
+          if (canCreateEntry(directory)) {
+              cacheDirectory = directory;
+              return;
+          }
+          readOnlyDirectory = directory;
+      }
       char own[PATH_MAX];
-      if (!canRead(directory) && confstr(_CS_DARWIN_USER_CACHE_DIR, own, sizeof(own))) {
+      if (confstr(_CS_DARWIN_USER_CACHE_DIR, own, sizeof(own))) {
           // WebContent may use only its own cache folder. Its sandbox denies the mkdirat call that
           // NSFileManager makes.
           NSString *parent = [@(own) stringByAppendingPathComponent:@"Cuprum"];
           directory = [parent stringByAppendingPathComponent:@"Shaders"];
           mkdir(parent.fileSystemRepresentation, 0700);
           mkdir(directory.fileSystemRepresentation, 0700);
+          if (canRead(directory))
+              cacheDirectory = directory;
       }
-      if (canRead(directory))
-          cacheDirectory = directory;
     });
     return translate && reflect && linkExterns && releaseResult && setLengths && setSamples &&
            setLayout;
@@ -823,6 +844,9 @@ CUShader *CUCompile(CUFunction *function, NSUInteger samples, const uint32_t *le
     NSString *path = [cacheDirectory stringByAppendingPathComponent:key];
     NSArray *saved =
         [archives() objectForKey:key] ?: (path ? [NSArray arrayWithContentsOfFile:path] : nil);
+    if (!saved && readOnlyDirectory)
+        saved = [NSArray
+            arrayWithContentsOfFile:[readOnlyDirectory stringByAppendingPathComponent:key]];
     NSData *code = nil, *json = nil;
     if (saved.count == 3 && [saved[0] isKindOfClass:NSData.class] &&
         [saved[1] isKindOfClass:NSData.class] &&
