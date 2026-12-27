@@ -598,6 +598,10 @@ static BOOL cube(MTLTextureType type) {
 - (BOOL)allowGPUOptimizedContents {
     return _desc.allowGPUOptimizedContents;
 }
+- (MTLTextureCompressionType)compressionType API_AVAILABLE(macos(12.5)) {
+    // Cuprum never requests lossy storage, even when the descriptor permits it.
+    return MTLTextureCompressionTypeLossless;
+}
 - (BOOL)isSparse {
     return NO;
 }
