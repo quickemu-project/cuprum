@@ -123,13 +123,20 @@ copy, not the desktop.
 
 ## Repair or remove
 
-On Sonoma, Sequoia and Tahoe, an update can remove the system copy.
-Cuprum boots from `/Library/GPUBundles/CuprumMetal.bundle`. When the
-watcher asks, choose "Reinstall" and then "Restart" to restore the Safari
-copy. "Not now" defers the prompt until the next build. To ask again, run:
+On Sonoma, Sequoia and Tahoe, a macOS update can remove or replace
+Safari's system copy. The desktop keeps using the retained Metal bundle.
+If the guest used the system copy on an earlier build and authenticated
+root is still disabled, the watcher automatically prepares a new unsealed
+snapshot. Restart when convenient to restore hardware WebGL in Safari.
+Cuprum does not restart the guest or change its security settings.
+
+If repair fails or stops part way through, the watcher does not retry
+on the same build. Check `/Library/Application Support/Cuprum/watch.log`.
+To retry on a guest that used the system copy, run this command and
+restart after it succeeds:
 
 ```sh
-sudo "/Library/Application Support/Cuprum/cuprum-watch.sh" --ask
+sudo "/Library/Application Support/Cuprum/sysvol.sh" install
 ```
 
 To remove Cuprum, run `sudo ./uninstall.sh --dry-run`, then

@@ -20,7 +20,7 @@ Look for an increasing `CuprumGPUPipePresents` count and zero `CuprumGPUFlipErro
 
 ## Safari lost hardware WebGL after a macOS update
 
-On Sonoma, Sequoia and Tahoe, an update can remove the system copy while the desktop continues to use the retained copy. If you installed the system copy, log in and unlock the guest. Choose "Reinstall", save your work and choose "Restart". If you dismissed the prompt, follow the [repair instructions](https://github.com/quickemu-project/cuprum/blob/main/docs/INSTALL.md#repair-or-remove).
+On Sonoma, Sequoia and Tahoe, an update can remove the system copy while the desktop continues to use the retained copy. If the watcher reports a pending repair, restart the guest to restore hardware WebGL. If repair failed, follow the [repair instructions](https://github.com/quickemu-project/cuprum/blob/main/docs/INSTALL.md#repair-or-remove).
 
 ## The desktop no longer starts
 

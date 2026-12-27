@@ -102,11 +102,13 @@ and the stock recovery trial. Test shutdown and both offline disks.
    A software renderer can also return green pixels.
 4. **Update.** Install an actual macOS update that replaces the system
    volume. Capture the first WindowServer process, renderer, crash reports
-   and login screen before accepting repair. A later reboot cannot prove
+   and login screen on the first updated boot. A later reboot cannot prove
    that the first boot worked.
 5. **Repair.** Confirm the desktop stays accelerated without the system
-   copy. Choose Reinstall and Restart. Verify that the pending state clears
-   and both Safari tests run on the GPU again.
+   copy. Check that the watcher prepares one snapshot without a prompt.
+   Restart normally. Verify that the pending state clears, both copies
+   match and both Safari tests run on the GPU again. Restart again and
+   check that the watcher does not repeat the repair.
 6. **Recover.** Verify that the stock display can boot, that the independent
    guest services still respond and that the VM shuts down cleanly. Check
    the QEMU exit status, offline images and host GPU log.
