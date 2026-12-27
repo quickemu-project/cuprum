@@ -459,6 +459,12 @@ static NSUInteger fieldOffset(CUReflectedType *structure, NSUInteger index, BOOL
             NSUInteger child = fieldOffset(field, index - field.argumentIndex, texture);
             if (child < NSNotFound - field.offset)
                 return field.offset + child;
+        } else if (field.dataType == MTLDataTypeArray &&
+                   field.element.dataType == MTLDataTypeTexture) {
+            NSUInteger element = index - field.argumentIndex;
+            if (texture && element < field.arrayLength && field.stride >= sizeof(uint64_t) &&
+                element <= (NSNotFound - field.offset) / field.stride)
+                return field.offset + element * field.stride;
         } else if (index == field.argumentIndex &&
                    (field.dataType == MTLDataTypeTexture) == texture)
             return field.offset;
