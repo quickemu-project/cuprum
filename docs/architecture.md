@@ -80,11 +80,11 @@ Never repoint the boot name at the system volume.
 | --- | --- | --- |
 | Boot | Use the retained bundle immediately | Start with no persistent selection of the system copy. |
 | Matching system copy | Keep existing clients running | Select the verified system copy in the accelerator registry for new clients. |
-| Missing or stale copy | Continue on the retained bundle | Wait for an interactive user. Explain that Safari hardware WebGL needs repair. |
-| Reinstall accepted | Keep using the retained bundle | Prepare a new system snapshot, record the pending build and offer Restart. |
+| Missing or stale copy after a build change | Continue on the retained bundle | If the guest used the system copy and authenticated root remains disabled, record the attempt and prepare a new snapshot. |
+| Repair pending | Keep using the retained bundle | Record the pending build and wait for a normal restart. |
 | Restart complete | Start with the retained bundle | Verify the active system copy before selecting it and clearing the pending state. |
 
-The registry selection expires on reboot. A declined repair must not disable
+The registry selection expires on reboot. A failed repair must not disable
 desktop acceleration. If WindowServer repeatedly fails to start, withdraw
 acceleration to avoid a login loop. The watcher must not reset that guard.
 
