@@ -789,6 +789,14 @@ static NSString *cacheKey(NSArray *inputs) {
     return key;
 }
 
+static NSArray *validatedEntry(NSString *key, NSArray *saved) {
+    if (saved.count == 3 && [saved[0] isKindOfClass:NSData.class] &&
+        [saved[1] isKindOfClass:NSData.class] &&
+        [saved[2] isEqual:cacheKey(@[ key, saved[0], saved[1] ])])
+        return saved;
+    return nil;
+}
+
 static NSCache *archives(void) {
     static NSCache *cache;
     static dispatch_once_t once;
@@ -842,18 +850,14 @@ CUShader *CUCompile(CUFunction *function, NSUInteger samples, const uint32_t *le
         return shader;
 
     NSString *path = [cacheDirectory stringByAppendingPathComponent:key];
-    NSArray *saved =
-        [archives() objectForKey:key] ?: (path ? [NSArray arrayWithContentsOfFile:path] : nil);
-    if (!saved && readOnlyDirectory)
-        saved = [NSArray
-            arrayWithContentsOfFile:[readOnlyDirectory stringByAppendingPathComponent:key]];
-    NSData *code = nil, *json = nil;
-    if (saved.count == 3 && [saved[0] isKindOfClass:NSData.class] &&
-        [saved[1] isKindOfClass:NSData.class] &&
-        [saved[2] isEqual:cacheKey(@[ key, saved[0], saved[1] ])]) {
-        code = saved[0];
-        json = saved[1];
+    NSArray *saved = validatedEntry(key, [archives() objectForKey:key]);
+    if (!saved && path)
+        saved = validatedEntry(key, [NSArray arrayWithContentsOfFile:path]);
+    if (!saved && readOnlyDirectory) {
+        NSString *fallback = [readOnlyDirectory stringByAppendingPathComponent:key];
+        saved = validatedEntry(key, [NSArray arrayWithContentsOfFile:fallback]);
     }
+    NSData *code = saved[0], *json = saved[1];
     BOOL miss = !code;
     if (miss) {
         if (!setLayout(layout.bytes, (uint32_t)(layout.length / 4)))
