@@ -2,8 +2,8 @@
 #include "Surfaces.hpp"
 #include "Client.hpp"
 #include "CuprumGPU.hpp"
+#include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
-#include <IOKit/IOSubMemoryDescriptor.h>
 #include <kern/task.h>
 #include <sys/kauth.h>
 #include <sys/proc.h>
@@ -143,9 +143,15 @@ IOReturn CuprumSurfaces::map(CuprumBlob *b, uint64_t *out) {
         auto *bar = gpu->hostmemDescriptor();
         uint64_t start = gpu->hostmemDescriptorOffset() + b->offset;
         if (bar && start >= b->offset && start <= bar->getLength() &&
-            b->size <= bar->getLength() - start)
-            b->mapping = IOSubMemoryDescriptor::withSubRange(
-                bar, start, b->size, kIODirectionInOut | kIOMemoryThreadSafe);
+            b->size <= bar->getLength() - start) {
+            // Subranges share the BAR's pager. Changing its cache mode can wait for
+            // another blob's page fault while holding the IOKit lock that fault needs.
+            IOByteCount span = 0;
+            auto address = bar->getPhysicalSegment(start, &span, kIOMemoryMapperNone);
+            if (address && !(address & PAGE_MASK) && span >= b->size &&
+                b->size <= UINT64_MAX - address)
+                b->mapping = IODeviceMemory::withRange(address, b->size);
+        }
         if (!b->mapping || !gpu->mapBlob(b->id, b->offset, &b->cache)) {
             OSSafeReleaseNULL(b->mapping);
             gpu->hostmemFree(b->offset, b->size);
